@@ -1,0 +1,220 @@
+{
+ "procedure": "dye dilution series 0-53%",
+ "saved_at": "2026-11-30T14:53:40",
+ "steps": [
+  {
+   "kind": "add",
+   "step": "0",
+   "stock": "water",
+   "planned_mL": 2.0,
+   "actual_mL": 2.0,
+   "done": true,
+   "readings": [
+    [
+     "A0_2.0000mLwater_0.0000mLdye_20261130-140912.csv",
+     "A1_2.0000mLwater_0.0000mLdye_20261130-140912.csv"
+    ]
+   ],
+   "tube_total_mL": 2.0,
+   "tube_dye_mL": 0.0,
+   "tube_water_mL": 2.0,
+   "percent_dye": 0.0
+  },
+  {
+   "kind": "add",
+   "step": "1",
+   "stock": "33% mix",
+   "planned_mL": 0.5,
+   "actual_mL": 0.5,
+   "done": true,
+   "readings": [
+    [
+     "A0_2.3333mLwater_0.1667mLdye_20261130-141836.csv",
+     "A1_2.3333mLwater_0.1667mLdye_20261130-141836.csv"
+    ]
+   ],
+   "tube_total_mL": 2.5,
+   "tube_dye_mL": 0.166667,
+   "tube_water_mL": 2.333333,
+   "percent_dye": 6.6667
+  },
+  {
+   "kind": "add",
+   "step": "2",
+   "stock": "33% mix",
+   "planned_mL": 0.5,
+   "actual_mL": 0.5,
+   "done": true,
+   "readings": [
+    [
+     "A0_2.6667mLwater_0.3333mLdye_20261130-142114.csv",
+     "A1_2.6667mLwater_0.3333mLdye_20261130-142114.csv"
+    ]
+   ],
+   "tube_total_mL": 3.0,
+   "tube_dye_mL": 0.333333,
+   "tube_water_mL": 2.666667,
+   "percent_dye": 11.1111
+  },
+  {
+   "kind": "add",
+   "step": "3",
+   "stock": "33% mix",
+   "planned_mL": 0.5,
+   "actual_mL": 0.5,
+   "done": true,
+   "readings": [
+    [
+     "A0_3.0000mLwater_0.5000mLdye_20261130-142611.csv",
+     "A1_3.0000mLwater_0.5000mLdye_20261130-142611.csv"
+    ]
+   ],
+   "tube_total_mL": 3.5,
+   "tube_dye_mL": 0.5,
+   "tube_water_mL": 3.0,
+   "percent_dye": 14.2857
+  },
+  {
+   "kind": "remove",
+   "step": "",
+   "stock": null,
+   "planned_mL": 1.5,
+   "actual_mL": 1.5,
+   "done": true,
+   "readings": [],
+   "tube_total_mL": 2.0,
+   "tube_dye_mL": 0.285714,
+   "tube_water_mL": 1.714286,
+   "percent_dye": 14.2857
+  },
+  {
+   "kind": "add",
+   "step": "4",
+   "stock": "50% mix",
+   "planned_mL": 0.5,
+   "actual_mL": 0.5,
+   "done": true,
+   "readings": [
+    [
+     "A0_1.9643mLwater_0.5357mLdye_20261130-143530.csv",
+     "A1_1.9643mLwater_0.5357mLdye_20261130-143530.csv"
+    ]
+   ],
+   "tube_total_mL": 2.5,
+   "tube_dye_mL": 0.535714,
+   "tube_water_mL": 1.964286,
+   "percent_dye": 21.4286
+  },
+  {
+   "kind": "add",
+   "step": "5",
+   "stock": "50% mix",
+   "planned_mL": 0.5,
+   "actual_mL": 0.5,
+   "done": true,
+   "readings": [
+    [
+     "A0_2.2143mLwater_0.7857mLdye_20261130-143750.csv",
+     "A1_2.2143mLwater_0.7857mLdye_20261130-143750.csv"
+    ]
+   ],
+   "tube_total_mL": 3.0,
+   "tube_dye_mL": 0.785714,
+   "tube_water_mL": 2.214286,
+   "percent_dye": 26.1905
+  },
+  {
+   "kind": "add",
+   "step": "6",
+   "stock": "50% mix",
+   "planned_mL": 0.5,
+   "actual_mL": 0.5,
+   "done": true,
+   "readings": [
+    [
+     "A0_2.4643mLwater_1.0357mLdye_20261130-144300.csv",
+     "A1_2.4643mLwater_1.0357mLdye_20261130-144300.csv"
+    ]
+   ],
+   "tube_total_mL": 3.5,
+   "tube_dye_mL": 1.035714,
+   "tube_water_mL": 2.464286,
+   "percent_dye": 29.5918
+  },
+  {
+   "kind": "remove",
+   "step": "",
+   "stock": null,
+   "planned_mL": 1.5,
+   "actual_mL": 1.5,
+   "done": true,
+   "readings": [],
+   "tube_total_mL": 2.0,
+   "tube_dye_mL": 0.591837,
+   "tube_water_mL": 1.408163,
+   "percent_dye": 29.5918
+  },
+  {
+   "kind": "add",
+   "step": "7",
+   "stock": "straight dye",
+   "planned_mL": 0.25,
+   "actual_mL": 0.25,
+   "done": false,
+   "readings": [],
+   "tube_total_mL": 2.25,
+   "tube_dye_mL": 0.841837,
+   "tube_water_mL": 1.408163,
+   "percent_dye": 37.415
+  },
+  {
+   "kind": "add",
+   "step": "8",
+   "stock": "straight dye",
+   "planned_mL": 0.25,
+   "actual_mL": 0.25,
+   "done": true,
+   "readings": [
+    [
+     "A0_1.4082mLwater_1.0918mLdye_20261130-145053.csv",
+     "A1_1.4082mLwater_1.0918mLdye_20261130-145053.csv"
+    ]
+   ],
+   "tube_total_mL": 2.5,
+   "tube_dye_mL": 1.091837,
+   "tube_water_mL": 1.408163,
+   "percent_dye": 43.6735
+  },
+  {
+   "kind": "add",
+   "step": "9",
+   "stock": "straight dye",
+   "planned_mL": 0.25,
+   "actual_mL": 0.25,
+   "done": false,
+   "readings": [],
+   "tube_total_mL": 2.75,
+   "tube_dye_mL": 1.341837,
+   "tube_water_mL": 1.408163,
+   "percent_dye": 48.7941
+  },
+  {
+   "kind": "add",
+   "step": "10",
+   "stock": "straight dye",
+   "planned_mL": 0.25,
+   "actual_mL": 0.25,
+   "done": true,
+   "readings": [
+    [
+     "A0_1.4082mLwater_1.5918mLdye_20261130-145340.csv",
+     "A1_1.4082mLwater_1.5918mLdye_20261130-145340.csv"
+    ]
+   ],
+   "tube_total_mL": 3.0,
+   "tube_dye_mL": 1.591837,
+   "tube_water_mL": 1.408163,
+   "percent_dye": 53.0612
+  }
+ ]
+}
