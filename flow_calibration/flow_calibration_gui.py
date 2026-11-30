@@ -720,7 +720,10 @@ class FlowApp(ttk.Frame):
                 text = "I2C devices found: " + text[4:]
             elif text.startswith("INFO"):
                 text = text[5:]
-            lines = [line for line in self.devices_var.get().split("\n") if line]
+            # A newer message about the same sensor replaces the older one.
+            topic = text.split(":")[0].replace("WARN ", "")
+            lines = [line for line in self.devices_var.get().split("\n")
+                     if line and line.split(":")[0].replace("WARN ", "") != topic]
             self.devices_var.set("\n".join(lines + [text]))
         elif text == "READY":
             # Startup went fine: keep what was found, drop the step-by-step progress.
