@@ -112,6 +112,41 @@ void serviceLwlp() {
   lwlpTrigger();
 }
 
+// A chip interrupted mid-transfer (e.g. by an Arduino reset) can be left holding
+// SDA low, which blocks the whole bus until it loses power. Clocking SCL up to 16
+// times lets it finish its byte and let go; a STOP then puts the bus back to idle.
+void checkBus() {
+  pinMode(SDA, INPUT_PULLUP);
+  pinMode(SCL, INPUT_PULLUP);
+  delayMicroseconds(10);
+  if (digitalRead(SCL) == LOW) {
+    say("WARN I2C bus stuck: SCL (pin 21) is held low - check for a short to GND or a miswired module, then unplug the USB to power-cycle");
+    return;
+  }
+  if (digitalRead(SDA) == HIGH) {
+    say("INFO I2C bus OK");
+    return;
+  }
+  for (uint8_t i = 0; i < 16 && digitalRead(SDA) == LOW; i++) {
+    pinMode(SCL, OUTPUT);
+    digitalWrite(SCL, LOW);
+    delayMicroseconds(10);
+    pinMode(SCL, INPUT_PULLUP);
+    delayMicroseconds(10);
+  }
+  // STOP: SDA goes low-to-high while SCL is high.
+  pinMode(SDA, OUTPUT);
+  digitalWrite(SDA, LOW);
+  delayMicroseconds(10);
+  pinMode(SDA, INPUT_PULLUP);
+  delayMicroseconds(10);
+  if (digitalRead(SDA) == HIGH) {
+    say("INFO I2C bus was stuck (SDA held low); freed it");
+  } else {
+    say("WARN I2C bus stuck: SDA (pin 20) is held low - check for a short to GND, then unplug the USB to power-cycle");
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   say("BOOT flow_logger");
@@ -119,15 +154,20 @@ void setup() {
   pinMode(HALL_PIN, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(HALL_PIN), onHallPulse, FALLING);
 
+  delay(100);  // let the sensors power up
+  say("INFO checking the I2C bus...");
+  checkBus();
+
   Wire.begin();
 #if defined(WIRE_HAS_TIMEOUT)
   Wire.setWireTimeout(25000, true);  // 25 ms: a bad I2C connection fails instead of hanging forever
+  Wire.clearWireTimeoutFlag();
 #endif
-  delay(100);  // let the sensors power up
 
   say("INFO scanning I2C...");
   Serial.print("I2C");
   uint8_t found = 0;
+  bool timedOut = false;
   for (uint8_t a = 1; a < 127; a++) {
     Wire.beginTransmission(a);
     if (Wire.endTransmission() == 0) {
@@ -135,10 +175,20 @@ void setup() {
       printHex(a);
       found++;
     }
+#if defined(WIRE_HAS_TIMEOUT)
+    if (Wire.getWireTimeoutFlag()) {  // the bus isn't working: don't spend seconds timing out on every address
+      timedOut = true;
+      break;
+    }
+#endif
   }
-  if (!found) Serial.print(" none");
+  if (timedOut) Serial.print(" (stopped: the bus timed out)");
+  else if (!found) Serial.print(" none");
   Serial.println();
   Serial.flush();
+  if (timedOut) {
+    say("WARN I2C isn't working: check SDA (pin 20) and SCL (pin 21) wiring, and that the ADS1115 has 5V and GND. Unplug the USB to power-cycle, then reconnect");
+  }
 
   say("INFO starting ADS1115...");
   adsOk = ads.begin(0x48);

@@ -182,12 +182,17 @@ class Reader(threading.Thread):
 
     def run(self):
         last_us, wraps = None, 0
+        pending = b""
         while not self.stopping.is_set():
             try:
                 line = self.ser.readline()
-            except (serial.SerialException, OSError) as exc:
+            except Exception as exc:  # unplugged, port closed, ...
                 self.out.put(("error", str(exc)))
                 break
+            if not line.endswith(b"\n"):  # timed out part way through a line: wait for the rest
+                pending += line
+                continue
+            line, pending = pending + line, b""
             text = line.decode("ascii", "replace").strip()
             if not text:
                 continue
@@ -500,6 +505,7 @@ class FlowApp(ttk.Frame):
             self.rec_var.set("Nothing recorded")
             return
         self.root.bell()
+        self.rec_var.set("Stopped: enter the volume you collected")
         duration = rec["t"][-1] - rec["t"][0]
         volume = simpledialog.askfloat(
             "Collected volume",
@@ -639,6 +645,18 @@ class FlowApp(ttk.Frame):
     # ---------- main loop ----------
 
     def poll(self):
+        """Runs every POLL_MS. Always reschedules itself, so one bad update can't
+        freeze the live view; the error shows in the status line instead."""
+        try:
+            self.update_view()
+        except Exception as exc:
+            import traceback
+            traceback.print_exc()
+            self.status_var.set(f"GUI error (the live view keeps going): {exc!r}")
+        finally:
+            self.after(POLL_MS, self.poll)
+
+    def update_view(self):
         while True:
             try:
                 item = self.queue.get_nowait()
@@ -692,7 +710,6 @@ class FlowApp(ttk.Frame):
             self.plot.draw(ts, series, float(self.window_var.get()), self.rec_start)
         else:
             self.plot.draw([], {}, 10, None)
-        self.after(POLL_MS, self.poll)
 
     def handle_status(self, text):
         if text.startswith("BOOT"):
