@@ -1,17 +1,17 @@
 """Calibration logger for the OPT101 optical cells.
 
 Pairs with calibration_logger/calibration_logger.ino. Enter the ADS1115
-channel and the volumes of water and dye in the sample, press Record, and the
-Arduino streams that channel's voltage for the trial duration, plotted live as
-it arrives.
+channel (A0, A1, or both at once) and the volumes of water and dye in the
+sample, press Record, and the Arduino streams the voltage for the trial
+duration, plotted live as it arrives (one panel per channel).
 
 A trial with 0 mL of dye sets that channel's I0 (you can also type I0 in).
 Every dye trial after that gets an absorbance A = log10(I0 / I) and is added
 to a calibration plot of absorbance against dye fraction, dye / (water + dye),
 with a least-squares line, R^2, adjusted R^2 and standard error S.
 
-Each trial is saved to its own CSV (channel and volumes in the filename) and
-appended to opt101_calibration_summary.csv.
+Each channel of a trial is saved to its own CSV (channel and volumes in the
+filename) and appended to opt101_calibration_summary.csv as its own row.
 
 Requires: pip install pyserial
 """
@@ -33,6 +33,7 @@ import serial.tools.list_ports
 
 BAUD = 115200
 CHANNELS = {"A0": 0, "A1": 1}  # label -> ADS1115 input
+BOTH = "A0 + A1"                # channel choice that records every channel at once
 DEFAULT_DATA_DIR = Path(__file__).resolve().parent / "calibration_data"
 SUMMARY_STEM = "opt101_calibration_summary"
 SUMMARY_FIELDS = [
@@ -225,44 +226,55 @@ class PlotCanvas(ttk.Frame):
 
 
 class LivePlot(PlotCanvas):
-    """Voltage-vs-time plot, redrawn as samples arrive."""
+    """Voltage-vs-time plot, one stacked panel per channel, redrawn as samples arrive."""
 
-    TRACE = "#1f5fbf"
+    TRACE = {"A0": "#1f5fbf", "A1": "#7a3db8"}
     MEAN = "#d0661c"
     MIN_SPAN_V = 0.002  # never zoom in tighter than 2 mV
 
     def __init__(self, parent):
-        self.times, self.volts = [], []
+        self.times, self.traces, self.means = [], {}, {}
         self.duration = 10.0
-        self.mean = None
-        super().__init__(parent, width=520, height=280)
+        super().__init__(parent, width=520, height=300)
 
-    def reset(self, duration):
-        self.times, self.volts, self.duration, self.mean = [], [], duration, None
+    def reset(self, duration, channels):
+        self.times, self.duration, self.means = [], duration, {}
+        self.traces = {ch: [] for ch in channels}
         self.draw()
 
-    def set_data(self, times, volts, mean=None):
-        self.times, self.volts, self.mean = times, volts, mean
+    def set_data(self, times, traces, means=None):
+        """traces: {channel: volts}, each the same length as times."""
+        self.times, self.traces, self.means = times, traces, means or {}
         self.draw()
 
     def draw(self):
         if not self.ready():
             return
-        if not self.volts:
+        if not self.times:
             self.message("Press Record to start a trial")
             return
-        lo, hi = min(self.volts), max(self.volts)
+        h = self.canvas.winfo_height()
+        n = len(self.traces)
+        for i, (ch, volts) in enumerate(self.traces.items()):
+            if volts:
+                last = i == n - 1
+                margins = (70, 14, 12 + i * h / n, (38 if last else 30) + (n - 1 - i) * h / n)
+                self.draw_panel(ch, self.times[:len(volts)], volts, margins, last)
+
+    def draw_panel(self, ch, times, volts, margins, last):
+        lo, hi = min(volts), max(volts)
         if hi - lo < self.MIN_SPAN_V:
             mid = (hi + lo) / 2
             lo, hi = mid - self.MIN_SPAN_V / 2, mid + self.MIN_SPAN_V / 2
         pad = (hi - lo) * 0.08
         xmap, ymap = draw_axes(self.canvas, 0, self.duration, lo - pad, hi + pad,
-                               "Time (s)", "Voltage (V)")
+                               "Time (s)" if last else "", f"{ch} voltage (V)", margins)
+        colour = self.TRACE.get(ch, "#1f5fbf")
 
         # One min/max pair per pixel column, so spikes stay visible however many samples there are.
         points = []
         col = col_lo = col_hi = None
-        for t, v in zip(self.times, self.volts):
+        for t, v in zip(times, volts):
             px = int(xmap(min(max(t, 0.0), self.duration)))
             if px != col:
                 if col is not None:
@@ -271,13 +283,14 @@ class LivePlot(PlotCanvas):
             else:
                 col_lo, col_hi = min(col_lo, v), max(col_hi, v)
         points += [col, ymap(col_lo), col, ymap(col_hi)]
-        self.canvas.create_line(*points, fill=self.TRACE)
+        self.canvas.create_line(*points, fill=colour)
 
-        if self.mean is not None:
-            y = ymap(self.mean)
+        mean = self.means.get(ch)
+        if mean is not None:
+            y = ymap(mean)
             x0, x1 = xmap(0), xmap(self.duration)
             self.canvas.create_line(x0, y, x1, y, fill=self.MEAN, dash=(5, 3), width=2)
-            self.canvas.create_text(x1 - 4, y - 3, text=f"mean {self.mean:.5f} V",
+            self.canvas.create_text(x1 - 4, y - 3, text=f"mean {mean:.5f} V",
                                     anchor="se", fill=self.MEAN)
 
 
@@ -378,9 +391,11 @@ class CalibrationApp:
 
         ttk.Label(trial, text="Channel").grid(row=0, column=0, sticky="w", **pad)
         self.channel_var = tk.StringVar(value="A0")
-        ttk.Combobox(trial, textvariable=self.channel_var, values=list(CHANNELS),
+        ttk.Combobox(trial, textvariable=self.channel_var, values=list(CHANNELS) + [BOTH],
                      width=8, state="readonly").grid(row=0, column=1, sticky="w", **pad)
-        self.channel_var.trace_add("write", lambda *_: self.refresh_calibration())
+        self.cal_channel_var = tk.StringVar(value="A0")  # channel the calibration plot shows
+        self.channel_var.trace_add("write", self.follow_channel)
+        self.cal_channel_var.trace_add("write", lambda *_: self.refresh_calibration())
 
         ttk.Label(trial, text="Water (mL)").grid(row=1, column=0, sticky="w", **pad)
         self.water_var = tk.StringVar()
@@ -432,6 +447,11 @@ class CalibrationApp:
 
         self.cal_frame = ttk.LabelFrame(plots, text="Calibration")
         self.cal_frame.grid(row=0, column=1, sticky="nsew", **pad)
+        show = ttk.Frame(self.cal_frame)
+        show.pack(anchor="w", padx=6, pady=(4, 0))
+        ttk.Label(show, text="Show").pack(side="left")
+        ttk.Combobox(show, textvariable=self.cal_channel_var, values=list(CHANNELS),
+                     width=6, state="readonly").pack(side="left", padx=4)
         self.cal_plot = CalibrationPlot(self.cal_frame)
         self.cal_plot.pack(fill="both", expand=True, padx=4, pady=4)
         self.fit_var = tk.StringVar()
@@ -488,9 +508,18 @@ class CalibrationApp:
         except ValueError:
             self.fraction_var.set("")
 
+    def selected_channels(self):
+        choice = self.channel_var.get()
+        return list(CHANNELS) if choice == BOTH else [choice]
+
+    def follow_channel(self, *_):
+        """Picking a single recording channel also shows its calibration."""
+        if self.channel_var.get() in CHANNELS:
+            self.cal_channel_var.set(self.channel_var.get())
+
     def refresh_calibration(self, latest=None):
-        """Redraw the calibration plot and fit for the selected channel."""
-        channel = self.channel_var.get()
+        """Redraw the calibration plot and fit for the channel picked under Show."""
+        channel = self.cal_channel_var.get()
         points = [tr for tr in self.trials if tr["channel"] == channel and tr["A"] is not None]
         used = [p for p in points if p["included"]]
         n_excluded = len(points) - len(used)
@@ -644,47 +673,53 @@ class CalibrationApp:
             messagebox.showerror("Duration", "Duration must be a number of seconds from 1 to 60.")
             return
 
-        channel = self.channel_var.get()
-        i0 = None
+        channels = self.selected_channels()
+        i0s = {ch: None for ch in channels}
         if dye > 0:
-            try:
-                i0 = float(self.i0_vars[channel].get())
-                if i0 <= 0:
-                    raise ValueError
-            except ValueError:
-                if not messagebox.askokcancel(
-                        "No I₀",
-                        f"There's no valid I₀ for {channel}, so this trial won't get an "
-                        "absorbance or appear on the calibration plot.\n\n"
-                        "Record a 0 mL dye trial first, or type I₀ in.\n\nRecord anyway?"):
-                    return
-                i0 = None
+            for ch in channels:
+                try:
+                    i0s[ch] = float(self.i0_vars[ch].get())
+                    if i0s[ch] <= 0:
+                        raise ValueError
+                except ValueError:
+                    i0s[ch] = None
+            missing = [ch for ch in channels if i0s[ch] is None]
+            if missing and not messagebox.askokcancel(
+                    "No I₀",
+                    f"There's no valid I₀ for {' or '.join(missing)}, so this trial won't get an "
+                    "absorbance or appear on the calibration plot for it.\n\n"
+                    "Record a 0 mL dye trial first, or type I₀ in.\n\nRecord anyway?"):
+                return
 
         self.trial = {
-            "channel": channel,
+            "channels": channels,
             "water_text": water_text,
             "dye_text": dye_text,
             "water": water,
             "dye": dye,
             "fraction": dye / (water + dye),
-            "i0": i0,
+            "i0": i0s,
             "duration": duration,
             "data_dir": Path(self.dir_var.get()),
         }
         self.record_btn.config(state="disabled")
         self.connect_btn.config(state="disabled")
         # The worker appends samples to these lists; poll_events plots them as they grow.
-        self.live_times, self.live_volts = [], []
-        self.plot.reset(duration)
+        self.live_times = []
+        self.live_volts = {ch: [] for ch in channels}
+        self.plot.reset(duration, channels)
         self.record_start = time.monotonic()
         threading.Thread(target=self._record_worker,
-                         args=(CHANNELS[channel], duration, self.live_times, self.live_volts),
+                         args=([CHANNELS[ch] for ch in channels], duration, self.live_times,
+                               [self.live_volts[ch] for ch in channels]),
                          daemon=True).start()
 
-    def _record_worker(self, channel, duration, times, volts):
+    def _record_worker(self, inputs, duration, times, volt_lists):
+        """Record one ADS1115 input ("R" command) or all of them at once ("B" command)."""
         try:
             self.ser.reset_input_buffer()
-            self.ser.write(f"R {channel} {int(duration * 1000)}\n".encode())
+            ms = int(duration * 1000)
+            self.ser.write((f"R {inputs[0]} {ms}\n" if len(inputs) == 1 else f"B {ms}\n").encode())
             started = False
             expected = None
             deadline = time.monotonic() + duration + 5
@@ -695,84 +730,104 @@ class CalibrationApp:
                 if not line:
                     continue
                 if line.startswith("ERR"):
-                    raise RuntimeError(f"Arduino: {line[4:]}")
+                    hint = ("\n\nRecording both channels needs the updated firmware: "
+                            "re-upload calibration_logger.ino."
+                            if len(inputs) > 1 and "unknown command" in line else "")
+                    raise RuntimeError(f"Arduino: {line[4:]}{hint}")
                 if line == "START":
                     started = True
                 elif line.startswith("END"):
                     expected = int(line.split()[1])
                 elif started:
-                    t_us, v = line.split(",")
-                    t_s, v_V = int(t_us) / 1e6, float(v)
-                    times.append(t_s)   # times first, so len(volts) never exceeds len(times)
-                    volts.append(v_V)
-            if len(volts) != expected:
-                raise RuntimeError(f"Received {len(volts)} of {expected} samples; "
+                    fields = line.split(",")
+                    if len(fields) != 1 + len(volt_lists):
+                        raise RuntimeError(f"Unexpected line from the Arduino: {line!r}")
+                    t_s, values = int(fields[0]) / 1e6, [float(v) for v in fields[1:]]
+                    times.append(t_s)   # times first, so no volts list gets ahead of times
+                    for volts, v in zip(volt_lists, values):
+                        volts.append(v)
+            if len(times) != expected:
+                raise RuntimeError(f"Received {len(times)} of {expected} samples; "
                                    "the trial was not saved. Try again.")
-            self.events.put(("trial_done", (times, volts)))
+            self.events.put(("trial_done", (times, volt_lists)))
         except Exception as exc:
             self.events.put(("trial_error", str(exc)))
 
-    def finish_trial(self, times, volts):
+    def finish_trial(self, times, volt_lists):
+        """Save each channel to its own CSV and summary row, then update the display."""
         t = self.trial
-        ch = t["channel"]
-        n = len(volts)
-        mean = statistics.fmean(volts)
-        std = statistics.stdev(volts) if n > 1 else 0.0
+        n = len(times)
         rate = (n - 1) / (times[-1] - times[0]) if n > 1 and times[-1] > times[0] else 0.0
-
-        # A 0 mL dye trial becomes this channel's new I0; dye trials use the I0 set when they started.
-        i0_used = mean if t["dye"] == 0 else t["i0"]
-        absorbance, _ = absorbance_of(i0_used, mean, std) if t["dye"] > 0 else (None, None)
-
         stamp = datetime.now()
-        name = (f"{ch}_{filename_part(t['water_text'])}mLwater_"
-                f"{filename_part(t['dye_text'])}mLdye_{stamp:%Y%m%d-%H%M%S}.csv")
         t["data_dir"].mkdir(parents=True, exist_ok=True)
-        with open(t["data_dir"] / name, "w", newline="") as f:
-            writer = csv.writer(f)
-            writer.writerow(["time_s", "voltage_V"])
-            writer.writerows((f"{ti:.6f}", f"{v:.5f}") for ti, v in zip(times, volts))
-
         summary = summary_path(t["data_dir"])
-        new_summary = not summary.exists()
-        with open(summary, "a", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=SUMMARY_FIELDS)
-            if new_summary:
-                writer.writeheader()
-            writer.writerow({
-                "recorded_at": stamp.isoformat(timespec="seconds"),
-                "channel": ch,
-                "water_mL": t["water"],
-                "dye_mL": t["dye"],
-                "dye_fraction": f"{t['fraction']:.6f}",
-                "mean_V": f"{mean:.6f}",
-                "std_V": f"{std:.6f}",
-                "n_samples": n,
-                "sample_rate_Hz": f"{rate:.1f}",
-                "I0_V": f"{i0_used:.6f}" if i0_used else "",
-                "absorbance": f"{absorbance:.6f}" if absorbance is not None else "",
-                "file": name,
-            })
 
-        # Update the display only after both files are safely written.
-        self.plot.set_data(times, volts, mean)
-        self.mean_var.set(f"Mean: {mean:.5f} V")
-        self.std_var.set(f"Std: {std * 1000:.3f} mV")
-        self.info_var.set(f"{ch}, {t['water_text']} mL water + {t['dye_text']} mL dye "
-                          f"(fraction {t['fraction']:.5f}): {n} samples at {rate:.0f} Hz, saved {name}")
-        tr = make_trial(name, t["data_dir"], stamp.isoformat(timespec="seconds"), ch,
-                        t["water"], t["dye"], mean, std, n, i0_used)
-        self.add_trial(tr)
-        if t["dye"] == 0:
-            self.i0_vars[ch].set(f"{mean:.6f}")
-            self.abs_var.set(f"New I₀ for {ch}")
-        elif tr["A"] is not None:
-            self.abs_var.set(f"A = {tr['A']:.4f}")
-        else:
-            self.abs_var.set("No absorbance (no I₀)")
-        if self.channel_var.get() != ch:
-            self.channel_var.set(ch)  # show the calibration for the channel just recorded
-        self.refresh_calibration(latest=tr if tr["A"] is not None else None)
+        results = []  # (channel, file name, mean, std, trial)
+        for ch, volts in zip(t["channels"], volt_lists):
+            mean = statistics.fmean(volts)
+            std = statistics.stdev(volts) if n > 1 else 0.0
+            # A 0 mL dye trial becomes this channel's new I0; dye trials use the I0 set when they started.
+            i0_used = mean if t["dye"] == 0 else t["i0"][ch]
+            absorbance, _ = absorbance_of(i0_used, mean, std) if t["dye"] > 0 else (None, None)
+
+            name = (f"{ch}_{filename_part(t['water_text'])}mLwater_"
+                    f"{filename_part(t['dye_text'])}mLdye_{stamp:%Y%m%d-%H%M%S}.csv")
+            with open(t["data_dir"] / name, "w", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(["time_s", "voltage_V"])
+                writer.writerows((f"{ti:.6f}", f"{v:.5f}") for ti, v in zip(times, volts))
+
+            new_summary = not summary.exists()
+            with open(summary, "a", newline="") as f:
+                writer = csv.DictWriter(f, fieldnames=SUMMARY_FIELDS)
+                if new_summary:
+                    writer.writeheader()
+                writer.writerow({
+                    "recorded_at": stamp.isoformat(timespec="seconds"),
+                    "channel": ch,
+                    "water_mL": t["water"],
+                    "dye_mL": t["dye"],
+                    "dye_fraction": f"{t['fraction']:.6f}",
+                    "mean_V": f"{mean:.6f}",
+                    "std_V": f"{std:.6f}",
+                    "n_samples": n,
+                    "sample_rate_Hz": f"{rate:.1f}",
+                    "I0_V": f"{i0_used:.6f}" if i0_used else "",
+                    "absorbance": f"{absorbance:.6f}" if absorbance is not None else "",
+                    "file": name,
+                })
+            tr = make_trial(name, t["data_dir"], stamp.isoformat(timespec="seconds"), ch,
+                            t["water"], t["dye"], mean, std, n, i0_used)
+            results.append((ch, name, mean, std, tr))
+
+        # Update the display only after all files are safely written.
+        channels = t["channels"]
+        self.plot.set_data(times, dict(zip(channels, volt_lists)),
+                           {ch: mean for ch, _, mean, _, _ in results})
+        prefix = (lambda ch: f"{ch} ") if len(channels) > 1 else (lambda ch: "")
+        abs_lines = []
+        for ch, _, mean, std, tr in results:
+            self.add_trial(tr)
+            if t["dye"] == 0:
+                self.i0_vars[ch].set(f"{mean:.6f}")
+                abs_lines.append(f"New I₀ for {ch}")
+            elif tr["A"] is not None:
+                abs_lines.append(f"{prefix(ch)}A = {tr['A']:.4f}")
+            else:
+                abs_lines.append(f"{prefix(ch)}no absorbance (no I₀)")
+        self.mean_var.set("\n".join(f"{prefix(ch)}Mean: {mean:.5f} V" for ch, _, mean, _, _ in results))
+        self.std_var.set("\n".join(f"{prefix(ch)}Std: {std * 1000:.3f} mV" for ch, _, _, std, _ in results))
+        self.abs_var.set("\n".join(abs_lines))
+        self.info_var.set(f"{' + '.join(channels)}, {t['water_text']} mL water + {t['dye_text']} mL dye "
+                          f"(fraction {t['fraction']:.5f}): {n} samples per channel at {rate:.0f} Hz, "
+                          f"saved {', '.join(name for _, name, _, _, _ in results)}")
+
+        # Show the calibration for the channel just recorded (or keep the current view for both).
+        if len(channels) == 1 and self.cal_channel_var.get() != channels[0]:
+            self.cal_channel_var.set(channels[0])
+        shown = next((tr for ch, _, _, _, tr in results
+                      if ch == self.cal_channel_var.get() and tr["A"] is not None), None)
+        self.refresh_calibration(latest=shown)
 
     def end_trial(self):
         self.trial = None
@@ -815,8 +870,9 @@ class CalibrationApp:
             self.progress_var.set(f"Recording... {elapsed:.1f} / {self.trial['duration']:g} s")
             self.plot_tick = (self.plot_tick + 1) % 2  # redraw every other poll, ~10 Hz
             if self.plot_tick == 0:
-                n = len(self.live_volts)
-                self.plot.set_data(self.live_times[:n], self.live_volts[:n])
+                n = min(len(v) for v in self.live_volts.values())
+                self.plot.set_data(self.live_times[:n],
+                                   {ch: v[:n] for ch, v in self.live_volts.items()})
 
         self.root.after(50, self.poll_events)
 

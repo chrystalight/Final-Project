@@ -10,6 +10,9 @@
 //   "R <ch> <ms>"       -> "START", then "<t_us>,<volts>" per sample for <ms>
 //                          milliseconds on channel <ch> (0 = OA, 1 = ICA),
 //                          then "END <n_samples>"
+//   "B <ms>"            -> both channels at once: "START", then
+//                          "<t_us>,<A0 volts>,<A1 volts>" per sample pair,
+//                          then "END <n_pairs>" (each channel at ~half the rate)
 //   anything else       -> "ERR <reason>"
 //
 // Both LEDs stay on the whole time so they are thermally settled between trials.
@@ -77,7 +80,18 @@ void handleCommand(const char *cmd) {
     } else if (durationMs <= 0 || (unsigned long)durationMs > MAX_DURATION_MS) {
       Serial.println("ERR duration out of range");
     } else {
-      record(channel, durationMs);
+      const uint8_t chans[1] = {(uint8_t)channel};
+      record(chans, 1, durationMs);
+    }
+    return;
+  }
+
+  if (sscanf(cmd, "B %ld", &durationMs) == 1) {
+    if (durationMs <= 0 || (unsigned long)durationMs > MAX_DURATION_MS) {
+      Serial.println("ERR duration out of range");
+    } else {
+      const uint8_t chans[NUM_CHANNELS] = {0, 1};
+      record(chans, NUM_CHANNELS, durationMs);
     }
     return;
   }
@@ -85,20 +99,30 @@ void handleCommand(const char *cmd) {
   Serial.println("ERR unknown command");
 }
 
-void record(uint8_t channel, unsigned long durationMs) {
-  ads.setGain(GAINS[channel]);
-  ads.readADC_SingleEnded(channel);  // discard first conversion after switching
+// Reads each listed channel in turn (with its own gain) and prints one line per pass.
+void record(const uint8_t *chans, uint8_t count, unsigned long durationMs) {
+  for (uint8_t i = 0; i < count; i++) {
+    ads.setGain(GAINS[chans[i]]);
+    ads.readADC_SingleEnded(chans[i]);  // discard first conversion after switching
+  }
 
   Serial.println("START");
   unsigned long n = 0;
   unsigned long t0 = micros();
   unsigned long durationUs = durationMs * 1000UL;
+  float volts[NUM_CHANNELS];
   while (micros() - t0 < durationUs) {
-    int16_t raw = ads.readADC_SingleEnded(channel);
+    for (uint8_t i = 0; i < count; i++) {
+      ads.setGain(GAINS[chans[i]]);
+      volts[i] = ads.computeVolts(ads.readADC_SingleEnded(chans[i]));  // before the gain changes again
+    }
     unsigned long t = micros() - t0;
     Serial.print(t);
-    Serial.print(',');
-    Serial.println(ads.computeVolts(raw), 5);
+    for (uint8_t i = 0; i < count; i++) {
+      Serial.print(',');
+      Serial.print(volts[i], 5);
+    }
+    Serial.println();
     n++;
   }
   Serial.print("END ");
