@@ -13,6 +13,12 @@
 //   "B <ms>"            -> both channels at once: "START", then
 //                          "<t_us>,<A0 volts>,<A1 volts>" per sample pair,
 //                          then "END <n_pairs>" (each channel at ~half the rate)
+//   "D <pin> <ms>"      -> troubleshooting: read the Mega's own analog pin A<pin>
+//                          (analogRead, 0-5 V, 10 bit) instead of the ADS1115:
+//                          "START", "<t_us>,<volts>" at 250 Hz, "END <n_samples>"
+//
+// If the ADS1115 isn't found at boot, the board prints a WARN line and still
+// says READY, so direct pin reads work with the ADS1115 unplugged.
 //   anything else       -> "ERR <reason>"
 //
 // Both LEDs stay on the whole time so they are thermally settled between trials.
@@ -31,8 +37,10 @@ const uint8_t LED_PINS[NUM_CHANNELS] = {8, 9};
 const adsGain_t GAINS[NUM_CHANNELS] = {GAIN_ONE, GAIN_ONE};
 
 const unsigned long MAX_DURATION_MS = 300000;  // 5 min, long enough for an injection to wash out
+const unsigned long DIRECT_PERIOD_US = 4000;    // direct pin reads at 250 Hz
 
 Adafruit_ADS1115 ads;
+bool adsOk = false;
 char cmdBuf[32];
 uint8_t cmdLen = 0;
 
@@ -43,11 +51,12 @@ void setup() {
     digitalWrite(LED_PINS[i], HIGH);
   }
 
-  if (!ads.begin(0x48)) {
-    Serial.println("ERR ADS1115 not found - check wiring and ADDR pin");
-    while (true) {}
+  adsOk = ads.begin(0x48);
+  if (adsOk) {
+    ads.setDataRate(RATE_ADS1115_250SPS);
+  } else {
+    Serial.println("WARN ADS1115 not found - check wiring and ADDR pin. Direct Arduino pin reads still work.");
   }
-  ads.setDataRate(RATE_ADS1115_250SPS);
   Serial.println("READY");
 }
 
@@ -74,6 +83,22 @@ void handleCommand(const char *cmd) {
 
   int channel;
   long durationMs;
+  if (sscanf(cmd, "D %d %ld", &channel, &durationMs) == 2) {
+    if (channel < 0 || channel >= NUM_ANALOG_INPUTS) {
+      Serial.println("ERR pin out of range");
+    } else if (durationMs <= 0 || (unsigned long)durationMs > MAX_DURATION_MS) {
+      Serial.println("ERR duration out of range");
+    } else {
+      recordDirect(channel, durationMs);
+    }
+    return;
+  }
+
+  if ((cmd[0] == 'R' || cmd[0] == 'B') && !adsOk) {
+    Serial.println("ERR ADS1115 not found - check wiring and ADDR pin, then reset the Arduino");
+    return;
+  }
+
   if (sscanf(cmd, "R %d %ld", &channel, &durationMs) == 2) {
     if (channel < 0 || channel >= NUM_CHANNELS) {
       Serial.println("ERR channel out of range");
@@ -97,6 +122,29 @@ void handleCommand(const char *cmd) {
   }
 
   Serial.println("ERR unknown command");
+}
+
+// Reads the Mega's own analog pin A<pin> (no ADS1115 involved), 0-5 V referenced to the 5 V supply.
+void recordDirect(uint8_t pin, unsigned long durationMs) {
+  analogRead(A0 + pin);  // discard: the first read after switching pins can be off
+
+  Serial.println("START");
+  unsigned long n = 0;
+  unsigned long t0 = micros();
+  unsigned long next = 0;
+  unsigned long durationUs = durationMs * 1000UL;
+  while (micros() - t0 < durationUs) {
+    while (micros() - t0 < next) {}
+    int raw = analogRead(A0 + pin);
+    unsigned long t = micros() - t0;
+    Serial.print(t);
+    Serial.print(',');
+    Serial.println(raw * (5.0 / 1023.0), 5);
+    n++;
+    next += DIRECT_PERIOD_US;
+  }
+  Serial.print("END ");
+  Serial.println(n);
 }
 
 // Reads each listed channel in turn (with its own gain) and prints one line per pass.

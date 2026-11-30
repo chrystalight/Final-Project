@@ -7,6 +7,8 @@ duration, plotted live as it arrives (one panel per channel).
 
 Monitor streams A0 and A1 continuously and plots the last few seconds,
 without saving anything (handy for checking the cells and lining things up).
+For troubleshooting it can instead read one of the Mega's own analog pins
+directly (no ADS1115, no I2C), so you can wire a sensor straight to the board.
 
 A trial with 0 mL of dye sets that channel's I0 (you can also type I0 in).
 Every dye trial after that gets an absorbance A = log10(I0 / I) and is added
@@ -51,6 +53,9 @@ REQUIRED_COLUMNS = {"channel", "water_mL", "dye_mL", "mean_V", "std_V"}
 EXCLUSIONS_NAME = "excluded_trials.txt"  # trial CSVs left out of the fit, one per line
 MONITOR_WINDOW_S = 10.0  # seconds of history the monitor plot shows
 MONITOR_CHUNK_MS = 1000  # the monitor asks the Arduino for back-to-back chunks this long
+ADS_SOURCE = "ADS1115 A0 + A1"
+MEGA_PINS = 16           # Mega analog pins A0-A15
+MONITOR_SOURCES = [ADS_SOURCE] + [f"Mega pin A{i} (direct)" for i in range(MEGA_PINS)]
 
 
 def filename_part(text):
@@ -440,11 +445,15 @@ class CalibrationApp:
 
         self.record_btn = ttk.Button(trial, text="Record", command=self.start_recording, state="disabled")
         self.record_btn.grid(row=5, column=0, **pad)
-        self.monitor_btn = ttk.Button(trial, text="Monitor A0 + A1", command=self.toggle_monitor,
+        self.monitor_btn = ttk.Button(trial, text="Monitor", command=self.toggle_monitor,
                                       state="disabled")
         self.monitor_btn.grid(row=5, column=1, sticky="w", **pad)
+        self.source_var = tk.StringVar(value=ADS_SOURCE)
+        self.source_box = ttk.Combobox(trial, textvariable=self.source_var, values=MONITOR_SOURCES,
+                                       width=22, state="readonly")
+        self.source_box.grid(row=5, column=2, columnspan=2, sticky="w", **pad)
         self.progress_var = tk.StringVar()
-        ttk.Label(trial, textvariable=self.progress_var).grid(row=5, column=2, columnspan=3, sticky="w", **pad)
+        ttk.Label(trial, textvariable=self.progress_var).grid(row=6, column=0, columnspan=5, sticky="w", **pad)
 
         plots = ttk.Frame(self.root)
         plots.grid(row=2, column=0, sticky="nsew")
@@ -649,10 +658,13 @@ class CalibrationApp:
             ser = serial.Serial(port, BAUD, timeout=0.5)
             opened = time.monotonic()
             pinged = False
+            warning = ""
             while time.monotonic() - opened < 8:
                 line = ser.readline().decode(errors="replace").strip()
+                if line.startswith("WARN"):
+                    warning = line[5:]
                 if line == "READY":
-                    self.events.put(("connected", ser))
+                    self.events.put(("connected", (ser, warning)))
                     return
                 if line.startswith("ERR"):
                     raise RuntimeError(line[4:])
@@ -858,30 +870,38 @@ class CalibrationApp:
             self.monitoring["stop"].set()  # the worker finishes its current chunk, then stops
             self.monitor_btn.config(text="Stopping...", state="disabled")
             return
+        source = self.source_var.get()
+        if source == ADS_SOURCE:
+            labels, command = list(CHANNELS), f"B {MONITOR_CHUNK_MS}"
+        else:
+            pin = MONITOR_SOURCES.index(source) - 1
+            labels, command = [f"Mega A{pin}"], f"D {pin} {MONITOR_CHUNK_MS}"
         keep = 4000  # samples per channel, comfortably more than the plot window
         self.monitoring = {
             "stop": threading.Event(),
+            "labels": labels,
             "times": deque(maxlen=keep),
-            "traces": {ch: deque(maxlen=keep) for ch in CHANNELS},
+            "traces": {ch: deque(maxlen=keep) for ch in labels},
         }
+        self.source_box.config(state="disabled")
         self.record_btn.config(state="disabled")
         self.connect_btn.config(state="disabled")
         self.load_btn.config(state="disabled")
         self.monitor_btn.config(text="Stop monitor")
         self.plot.xlabel = f"Time (s), last {MONITOR_WINDOW_S:g} s"
-        self.plot.reset(MONITOR_WINDOW_S, list(CHANNELS))
+        self.plot.reset(MONITOR_WINDOW_S, labels)
         self.progress_var.set("Monitoring...")
-        threading.Thread(target=self._monitor_worker, args=(self.monitoring["stop"],),
-                         daemon=True).start()
+        threading.Thread(target=self._monitor_worker,
+                         args=(self.monitoring["stop"], command, len(labels)), daemon=True).start()
 
-    def _monitor_worker(self, stop):
-        """Request back-to-back "B" chunks and post the samples in small batches."""
+    def _monitor_worker(self, stop, command, n_channels):
+        """Request back-to-back chunks ("B" or "D" command) and post the samples in small batches."""
         try:
             self.ser.reset_input_buffer()
             while not stop.is_set():
-                self.ser.write(f"B {MONITOR_CHUNK_MS}\n".encode())
+                self.ser.write(f"{command}\n".encode())
                 base = None
-                times, volts = [], [[] for _ in CHANNELS]
+                times, volts = [], [[] for _ in range(n_channels)]
                 deadline = time.monotonic() + MONITOR_CHUNK_MS / 1000 + 5
                 while True:
                     if time.monotonic() > deadline:
@@ -899,14 +919,14 @@ class CalibrationApp:
                         break
                     elif base is not None:
                         fields = line.split(",")
-                        if len(fields) != 1 + len(CHANNELS):
+                        if len(fields) != 1 + n_channels:
                             continue
                         times.append(base + int(fields[0]) / 1e6)
                         for lst, v in zip(volts, fields[1:]):
                             lst.append(float(v))
                         if len(times) >= 15:
                             self.events.put(("monitor_data", (times, volts)))
-                            times, volts = [], [[] for _ in CHANNELS]
+                            times, volts = [], [[] for _ in range(n_channels)]
                 if times:
                     self.events.put(("monitor_data", (times, volts)))
         except Exception as exc:
@@ -934,7 +954,8 @@ class CalibrationApp:
     def end_monitor(self, text):
         self.monitoring = None
         self.plot.xlabel = "Time (s)"
-        self.monitor_btn.config(text="Monitor A0 + A1", state="normal")
+        self.monitor_btn.config(text="Monitor", state="normal")
+        self.source_box.config(state="readonly")
         self.record_btn.config(state="normal")
         self.connect_btn.config(state="normal")
         self.load_btn.config(state="normal")
@@ -949,8 +970,9 @@ class CalibrationApp:
             except queue.Empty:
                 break
             if kind == "connected":
-                self.ser = payload
-                self.conn_status.set(f"Connected to {self.ser.port}")
+                self.ser, warning = payload
+                self.conn_status.set(f"Connected to {self.ser.port}"
+                                     + (f"  (warning: {warning})" if warning else ""))
                 self.connect_btn.config(text="Disconnect", state="normal")
                 self.record_btn.config(state="normal")
                 self.monitor_btn.config(state="normal")
@@ -973,7 +995,7 @@ class CalibrationApp:
             elif kind == "monitor_data" and self.monitoring:
                 times, volts = payload
                 self.monitoring["times"].extend(times)
-                for ch, values in zip(CHANNELS, volts):
+                for ch, values in zip(self.monitoring["labels"], volts):
                     self.monitoring["traces"][ch].extend(values)
             elif kind == "monitor_stopped":
                 self.end_monitor("Monitor stopped")
