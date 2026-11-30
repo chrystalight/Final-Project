@@ -28,6 +28,12 @@
 // 0xAA 0x00 0x80, wait 30 ms, read 7 bytes (status, 3 pressure bytes, 3 temperature
 // bytes); pressure = fraction of full scale * 1200 Pa - 600 Pa.
 //
+// Nothing waits on the I2C bus without a time limit: the ADS1115 runs in
+// continuous mode (the logger just picks up its latest result), and the Wire
+// timeout stops a stuck bus from freezing the board. Each startup step is
+// printed as it happens, so if the board ever does freeze, the last line in the
+// GUI shows where.
+//
 // Requires the "Adafruit ADS1X15" library.
 
 #include <Wire.h>
@@ -40,6 +46,8 @@ const unsigned long PERIOD_US = 10000;  // 100 lines per second
 // ADS1115 input range. GAIN_TWOTHIRDS reads the full 0-5 V a 5 V sensor can
 // output, so it can't clip.
 const adsGain_t ICA_GAIN = GAIN_TWOTHIRDS;
+const uint16_t ADS_MUX[4] = {ADS1X15_REG_CONFIG_MUX_SINGLE_0, ADS1X15_REG_CONFIG_MUX_SINGLE_1,
+                             ADS1X15_REG_CONFIG_MUX_SINGLE_2, ADS1X15_REG_CONFIG_MUX_SINGLE_3};
 
 const uint8_t LWLP_ADDR = 0x00;
 const unsigned long LWLP_CONVERT_US = 30000;  // wait this long after triggering a reading
@@ -55,6 +63,11 @@ unsigned long lwlpStarted = 0;
 
 volatile unsigned long hallPulses = 0;
 void onHallPulse() { hallPulses++; }
+
+void say(const char *text) {
+  Serial.println(text);
+  Serial.flush();  // make sure it's sent before the next step, in case that step freezes
+}
 
 void printHex(uint8_t a) {
   Serial.print("0x");
@@ -101,7 +114,7 @@ void serviceLwlp() {
 
 void setup() {
   Serial.begin(115200);
-  Serial.println("BOOT flow_logger");
+  say("BOOT flow_logger");
 
   pinMode(HALL_PIN, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(HALL_PIN), onHallPulse, FALLING);
@@ -112,6 +125,7 @@ void setup() {
 #endif
   delay(100);  // let the sensors power up
 
+  say("INFO scanning I2C...");
   Serial.print("I2C");
   uint8_t found = 0;
   for (uint8_t a = 1; a < 127; a++) {
@@ -124,23 +138,33 @@ void setup() {
   }
   if (!found) Serial.print(" none");
   Serial.println();
+  Serial.flush();
 
+  say("INFO starting ADS1115...");
   adsOk = ads.begin(0x48);
   if (adsOk) {
     ads.setGain(ICA_GAIN);
     ads.setDataRate(RATE_ADS1115_250SPS);
-    ads.readADC_SingleEnded(ICA_ADS_CHANNEL);  // discard the first conversion
+    ads.startADCReading(ADS_MUX[ICA_ADS_CHANNEL], /*continuous=*/true);
     Serial.print("INFO ICA sensor: ADS1115 A");
     Serial.println(ICA_ADS_CHANNEL);
   } else {
     Serial.println("WARN ADS1115 not found at 0x48 - the ICA sensor will log nan");
   }
+  Serial.flush();
 
   // Look for the SEN0343: trigger a reading and see if anything answers a read.
+  say("INFO looking for the OA sensor at 0x00...");
+  // First just ask for a read at 0x00 (the ADS1115 ignores reads there), so no
+  // command goes out on the general-call address unless the SEN0343 is really there.
   float pa;
-  lwlpTrigger();
-  delay(40);
-  oaFound = lwlpRead(pa);
+  oaFound = Wire.requestFrom(LWLP_ADDR, (uint8_t)7) == 7;
+  while (Wire.available()) Wire.read();
+  if (oaFound) {
+    lwlpTrigger();
+    delay(40);
+    oaFound = lwlpRead(pa);
+  }
   lwlpConverting = false;
   if (oaFound) {
     oaPa = pa;
@@ -154,7 +178,7 @@ void setup() {
 
   Serial.print("INFO Hall sensor: pin ");
   Serial.println(HALL_PIN);
-  Serial.println("READY");
+  say("READY");
 }
 
 void loop() {
@@ -164,7 +188,7 @@ void loop() {
   if ((long)(micros() - next) > (long)PERIOD_US) next = micros();  // fell behind: don't burst to catch up
 
   float icaV = NAN;
-  if (adsOk) icaV = ads.computeVolts(ads.readADC_SingleEnded(ICA_ADS_CHANNEL));
+  if (adsOk) icaV = ads.computeVolts(ads.getLastConversionResults());  // continuous mode: never waits
 
   if (oaFound) serviceLwlp();
 

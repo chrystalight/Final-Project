@@ -449,7 +449,13 @@ class FlowApp(ttk.Frame):
         self.after(6000, self.check_started)
 
     def check_started(self):
-        if self.reader and not self.ts and str(self.rec_btn["state"]) == "disabled":
+        if not (self.reader and not self.ts and str(self.rec_btn["state"]) == "disabled"):
+            return
+        lines = [line for line in self.devices_var.get().split("\n") if line]
+        if lines:  # it started, then stopped part way through
+            self.status_var.set(f"The board froze during startup, after: \"{lines[-1]}\". "
+                                "Check that step's wiring, then reconnect.")
+        else:
             self.status_var.set("No data yet. Is flow_logger.ino uploaded to this board, "
                                 "and is this the logging Arduino's port (not the pump's)?")
 
@@ -691,7 +697,7 @@ class FlowApp(ttk.Frame):
     def handle_status(self, text):
         if text.startswith("BOOT"):
             self.clear_buffers()
-            self.devices_var.set("")
+            self.devices_var.set("Board started")
         elif text.startswith(("I2C", "INFO", "WARN")):
             if text.startswith("I2C"):
                 text = "I2C devices found: " + text[4:]
@@ -700,6 +706,10 @@ class FlowApp(ttk.Frame):
             lines = [line for line in self.devices_var.get().split("\n") if line]
             self.devices_var.set("\n".join(lines + [text]))
         elif text == "READY":
+            # Startup went fine: keep what was found, drop the step-by-step progress.
+            lines = [line for line in self.devices_var.get().split("\n")
+                     if line and line != "Board started" and not line.endswith("...")]
+            self.devices_var.set("\n".join(lines))
             self.status_var.set(f"Streaming from {self.port_var.get().split()[0]}")
             self.rec_btn["state"] = "normal"
         elif text.startswith("ERR"):
