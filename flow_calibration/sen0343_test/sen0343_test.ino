@@ -16,6 +16,17 @@ const uint8_t ADDR = 0x00;
 
 void setup() {
   Serial.begin(115200);
+
+  // With nothing talking, both lines should sit HIGH. A line held LOW means
+  // something is pulling it down: an unpowered sensor, a short, or a wiring mistake.
+  pinMode(SDA, INPUT_PULLUP);
+  pinMode(SCL, INPUT_PULLUP);
+  delay(5);
+  Serial.print("Idle line check: SDA (pin 20) is ");
+  Serial.print(digitalRead(SDA) ? "HIGH (good)" : "LOW (something is pulling it down)");
+  Serial.print(", SCL (pin 21) is ");
+  Serial.println(digitalRead(SCL) ? "HIGH (good)" : "LOW (something is pulling it down)");
+
   Wire.begin();
   Wire.setWireTimeout(25000, true);  // never hang: give up on a stuck transfer after 25 ms
   Serial.println("SEN0343 test");
