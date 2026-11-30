@@ -5,6 +5,9 @@ channel (A0, A1, or both at once) and the volumes of water and dye in the
 sample, press Record, and the Arduino streams the voltage for the trial
 duration, plotted live as it arrives (one panel per channel).
 
+Monitor streams A0 and A1 continuously and plots the last few seconds,
+without saving anything (handy for checking the cells and lining things up).
+
 A trial with 0 mL of dye sets that channel's I0 (you can also type I0 in).
 Every dye trial after that gets an absorbance A = log10(I0 / I) and is added
 to a calibration plot of absorbance against dye fraction, dye / (water + dye),
@@ -24,6 +27,8 @@ import statistics
 import threading
 import time
 import tkinter as tk
+from bisect import bisect_left
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -44,6 +49,8 @@ SUMMARY_FIELDS = [
 # still load: absorbance is recomputed from the 0 mL dye trials in the file).
 REQUIRED_COLUMNS = {"channel", "water_mL", "dye_mL", "mean_V", "std_V"}
 EXCLUSIONS_NAME = "excluded_trials.txt"  # trial CSVs left out of the fit, one per line
+MONITOR_WINDOW_S = 10.0  # seconds of history the monitor plot shows
+MONITOR_CHUNK_MS = 1000  # the monitor asks the Arduino for back-to-back chunks this long
 
 
 def filename_part(text):
@@ -235,6 +242,7 @@ class LivePlot(PlotCanvas):
     def __init__(self, parent):
         self.times, self.traces, self.means = [], {}, {}
         self.duration = 10.0
+        self.xlabel = "Time (s)"
         super().__init__(parent, width=520, height=300)
 
     def reset(self, duration, channels):
@@ -268,7 +276,7 @@ class LivePlot(PlotCanvas):
             lo, hi = mid - self.MIN_SPAN_V / 2, mid + self.MIN_SPAN_V / 2
         pad = (hi - lo) * 0.08
         xmap, ymap = draw_axes(self.canvas, 0, self.duration, lo - pad, hi + pad,
-                               "Time (s)" if last else "", f"{ch} voltage (V)", margins)
+                               self.xlabel if last else "", f"{ch} voltage (V)", margins)
         colour = self.TRACE.get(ch, "#1f5fbf")
 
         # One min/max pair per pixel column, so spikes stay visible however many samples there are.
@@ -360,6 +368,7 @@ class CalibrationApp:
         self.record_start = None
         self.live_times, self.live_volts = [], []
         self.plot_tick = 0
+        self.monitoring = None       # monitor state while streaming (see toggle_monitor)
         self.trials = []             # every trial shown in the table (see make_trial)
         self.row_trial = {}          # table row id -> trial
         self._build_ui()
@@ -431,8 +440,11 @@ class CalibrationApp:
 
         self.record_btn = ttk.Button(trial, text="Record", command=self.start_recording, state="disabled")
         self.record_btn.grid(row=5, column=0, **pad)
+        self.monitor_btn = ttk.Button(trial, text="Monitor A0 + A1", command=self.toggle_monitor,
+                                      state="disabled")
+        self.monitor_btn.grid(row=5, column=1, sticky="w", **pad)
         self.progress_var = tk.StringVar()
-        ttk.Label(trial, textvariable=self.progress_var).grid(row=5, column=1, columnspan=4, sticky="w", **pad)
+        ttk.Label(trial, textvariable=self.progress_var).grid(row=5, column=2, columnspan=3, sticky="w", **pad)
 
         plots = ttk.Frame(self.root)
         plots.grid(row=2, column=0, sticky="nsew")
@@ -621,6 +633,7 @@ class CalibrationApp:
             self.conn_status.set("Not connected")
             self.connect_btn.config(text="Connect")
             self.record_btn.config(state="disabled")
+            self.monitor_btn.config(state="disabled")
             return
         port = self.port_var.get()
         if not port:
@@ -703,6 +716,7 @@ class CalibrationApp:
             "data_dir": Path(self.dir_var.get()),
         }
         self.record_btn.config(state="disabled")
+        self.monitor_btn.config(state="disabled")
         self.connect_btn.config(state="disabled")
         # The worker appends samples to these lists; poll_events plots them as they grow.
         self.live_times = []
@@ -833,7 +847,98 @@ class CalibrationApp:
         self.trial = None
         self.record_start = None
         self.record_btn.config(state="normal")
+        self.monitor_btn.config(state="normal")
         self.connect_btn.config(state="normal")
+
+    # ---------- monitor ----------
+
+    def toggle_monitor(self):
+        """Start or stop streaming A0 and A1 to the live plot (nothing is saved)."""
+        if self.monitoring:
+            self.monitoring["stop"].set()  # the worker finishes its current chunk, then stops
+            self.monitor_btn.config(text="Stopping...", state="disabled")
+            return
+        keep = 4000  # samples per channel, comfortably more than the plot window
+        self.monitoring = {
+            "stop": threading.Event(),
+            "times": deque(maxlen=keep),
+            "traces": {ch: deque(maxlen=keep) for ch in CHANNELS},
+        }
+        self.record_btn.config(state="disabled")
+        self.connect_btn.config(state="disabled")
+        self.load_btn.config(state="disabled")
+        self.monitor_btn.config(text="Stop monitor")
+        self.plot.xlabel = f"Time (s), last {MONITOR_WINDOW_S:g} s"
+        self.plot.reset(MONITOR_WINDOW_S, list(CHANNELS))
+        self.progress_var.set("Monitoring...")
+        threading.Thread(target=self._monitor_worker, args=(self.monitoring["stop"],),
+                         daemon=True).start()
+
+    def _monitor_worker(self, stop):
+        """Request back-to-back "B" chunks and post the samples in small batches."""
+        try:
+            self.ser.reset_input_buffer()
+            while not stop.is_set():
+                self.ser.write(f"B {MONITOR_CHUNK_MS}\n".encode())
+                base = None
+                times, volts = [], [[] for _ in CHANNELS]
+                deadline = time.monotonic() + MONITOR_CHUNK_MS / 1000 + 5
+                while True:
+                    if time.monotonic() > deadline:
+                        raise TimeoutError("Arduino stopped responding.")
+                    line = self.ser.readline().decode(errors="replace").strip()
+                    if not line:
+                        continue
+                    if line.startswith("ERR"):
+                        hint = ("\n\nMonitor needs the updated firmware: re-upload calibration_logger.ino."
+                                if "unknown command" in line else "")
+                        raise RuntimeError(f"Arduino: {line[4:]}{hint}")
+                    if line == "START":
+                        base = time.monotonic()  # chunk timestamps restart at 0; place them on the PC clock
+                    elif line.startswith("END"):
+                        break
+                    elif base is not None:
+                        fields = line.split(",")
+                        if len(fields) != 1 + len(CHANNELS):
+                            continue
+                        times.append(base + int(fields[0]) / 1e6)
+                        for lst, v in zip(volts, fields[1:]):
+                            lst.append(float(v))
+                        if len(times) >= 15:
+                            self.events.put(("monitor_data", (times, volts)))
+                            times, volts = [], [[] for _ in CHANNELS]
+                if times:
+                    self.events.put(("monitor_data", (times, volts)))
+        except Exception as exc:
+            self.events.put(("monitor_error", str(exc)))
+        else:
+            self.events.put(("monitor_stopped", None))
+
+    def draw_monitor(self):
+        times = list(self.monitoring["times"])
+        if not times:
+            return
+        now = times[-1]
+        start = bisect_left(times, now - MONITOR_WINDOW_S)
+        recent = bisect_left(times, now - 1.0)
+        traces, readout = {}, []
+        for ch, values in self.monitoring["traces"].items():
+            values = list(values)
+            traces[ch] = values[start:]
+            last = values[recent:]
+            if len(last) > 1:
+                readout.append(f"{ch} {statistics.fmean(last):.4f} V ± {statistics.stdev(last) * 1000:.2f} mV")
+        self.plot.set_data([t - (now - MONITOR_WINDOW_S) for t in times[start:]], traces)
+        self.progress_var.set("Monitoring (last 1 s):  " + "     ".join(readout))
+
+    def end_monitor(self, text):
+        self.monitoring = None
+        self.plot.xlabel = "Time (s)"
+        self.monitor_btn.config(text="Monitor A0 + A1", state="normal")
+        self.record_btn.config(state="normal")
+        self.connect_btn.config(state="normal")
+        self.load_btn.config(state="normal")
+        self.progress_var.set(text)
 
     # ---------- event loop ----------
 
@@ -848,6 +953,7 @@ class CalibrationApp:
                 self.conn_status.set(f"Connected to {self.ser.port}")
                 self.connect_btn.config(text="Disconnect", state="normal")
                 self.record_btn.config(state="normal")
+                self.monitor_btn.config(state="normal")
             elif kind == "connect_error":
                 self.conn_status.set("Not connected")
                 self.connect_btn.config(state="normal")
@@ -864,6 +970,16 @@ class CalibrationApp:
                 self.progress_var.set("Trial failed")
                 self.end_trial()
                 messagebox.showerror("Trial failed", payload)
+            elif kind == "monitor_data" and self.monitoring:
+                times, volts = payload
+                self.monitoring["times"].extend(times)
+                for ch, values in zip(CHANNELS, volts):
+                    self.monitoring["traces"][ch].extend(values)
+            elif kind == "monitor_stopped":
+                self.end_monitor("Monitor stopped")
+            elif kind == "monitor_error":
+                self.end_monitor("Monitor failed")
+                messagebox.showerror("Monitor failed", payload)
 
         if self.record_start is not None:
             elapsed = min(time.monotonic() - self.record_start, self.trial["duration"])
@@ -873,6 +989,10 @@ class CalibrationApp:
                 n = min(len(v) for v in self.live_volts.values())
                 self.plot.set_data(self.live_times[:n],
                                    {ch: v[:n] for ch, v in self.live_volts.items()})
+        elif self.monitoring:
+            self.plot_tick = (self.plot_tick + 1) % 2
+            if self.plot_tick == 0:
+                self.draw_monitor()
 
         self.root.after(50, self.poll_events)
 
