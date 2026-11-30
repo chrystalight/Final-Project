@@ -2,7 +2,7 @@
 
 Sensors (all on the logging Mega, see flow_logger/flow_logger.ino):
   ICA pressure   analog sensor on ADS1115 A2 (volts)
-  OA pressure    DFRobot I2C sensor (raw counts)
+  OA pressure    DFRobot SEN0343 I2C differential sensor, +/-500 Pa (Pa, not zeroed)
   Inlet flow     Hall-effect flow sensor on pin 2 (pulses, shown as pulses/s)
 
 1. Upload flow_logger/flow_logger.ino to the logging Mega.
@@ -50,13 +50,13 @@ POLL_MS = 50
 
 SENSORS = [  # key, plot label, unit for the readout
     ("ica", "ICA pressure (V)", "V"),
-    ("oa", "OA pressure (raw)", "counts"),
+    ("oa", "OA pressure (Pa)", "Pa"),
     ("hz", "Inlet flow, Hall (pulses/s)", "Hz"),
 ]
 COLOURS = {"ica": "#1f5fbf", "oa": "#7a3db8", "hz": "#2a9d4b"}
 SUMMARY_FIELDS = [
     "recorded_at", "label", "duration_s", "collected_mL", "flow_mL_min",
-    "ica_mean_V", "ica_std_V", "oa_mean_raw", "oa_std_raw",
+    "ica_mean_V", "ica_std_V", "oa_mean_Pa", "oa_std_Pa",
     "hall_pulses", "hall_Hz", "hall_pulses_per_mL", "n_samples", "file",
 ]
 ARDUINO_VIDS = {0x2341, 0x2A03, 0x1A86, 0x10C4}
@@ -172,7 +172,7 @@ def padded_range(values, min_span):
 # ---------- serial ----------
 
 class Reader(threading.Thread):
-    """Reads "<t_us>,<ica_V>,<oa_raw>,<pulses>" lines and posts them to a queue."""
+    """Reads "<t_us>,<ica_V>,<oa_Pa>,<pulses>" lines and posts them to a queue."""
 
     def __init__(self, port, out):
         super().__init__(daemon=True)
@@ -220,7 +220,7 @@ class Reader(threading.Thread):
 class LivePlot(tk.Canvas):
     """The three sensors stacked, scrolling."""
 
-    MIN_SPAN = {"ica": 0.002, "oa": 4.0, "hz": 1.0}
+    MIN_SPAN = {"ica": 0.002, "oa": 0.5, "hz": 1.0}
 
     def __init__(self, parent):
         super().__init__(parent, background="white", highlightthickness=0, width=620, height=420)
@@ -398,7 +398,7 @@ class FlowApp(ttk.Frame):
 
         cols = ("use", "time", "label", "dur", "vol", "flow", "ica", "oa", "hz", "ppml")
         heads = ("Fit", "Recorded", "Label", "Time (s)", "Volume (mL)", "Flow (mL/min)",
-                 "ICA (V)", "OA (raw)", "Hall (Hz)", "Pulses/mL")
+                 "ICA (V)", "OA (Pa)", "Hall (Hz)", "Pulses/mL")
         table_box = ttk.Frame(self)
         table_box.grid(row=4, column=0, columnspan=2, sticky="nsew", pady=(6, 0))
         self.table = ttk.Treeview(table_box, columns=cols, show="headings", height=6)
@@ -520,10 +520,10 @@ class FlowApp(ttk.Frame):
         t0, p0 = rec["t"][0], rec["pulses"][0]
         with open(DATA_DIR / name, "w", newline="") as f:
             w = csv.writer(f)
-            w.writerow(["time_s", "ica_V", "oa_raw", "hall_pulses"])
+            w.writerow(["time_s", "ica_V", "oa_Pa", "hall_pulses"])
             for t, ica, oa, p in zip(rec["t"], rec["ica"], rec["oa"], rec["pulses"]):
                 w.writerow([f"{t - t0:.6f}", "nan" if math.isnan(ica) else f"{ica:.5f}",
-                            "nan" if math.isnan(oa) else f"{oa:.0f}", p - p0])
+                            "nan" if math.isnan(oa) else f"{oa:.3f}", p - p0])
 
         ica_m, ica_s = mean_std(rec["ica"])
         oa_m, oa_s = mean_std(rec["oa"])
@@ -532,7 +532,7 @@ class FlowApp(ttk.Frame):
         trial = {
             "recorded_at": stamp.isoformat(timespec="seconds"), "label": label,
             "duration_s": duration, "collected_mL": volume, "flow_mL_min": flow,
-            "ica_mean_V": ica_m, "ica_std_V": ica_s, "oa_mean_raw": oa_m, "oa_std_raw": oa_s,
+            "ica_mean_V": ica_m, "ica_std_V": ica_s, "oa_mean_Pa": oa_m, "oa_std_Pa": oa_s,
             "hall_pulses": pulses, "hall_Hz": pulses / duration if duration > 0 else float("nan"),
             "hall_pulses_per_mL": pulses / volume if volume else None,
             "n_samples": len(rec["t"]), "file": name, "included": True,
@@ -557,7 +557,7 @@ class FlowApp(ttk.Frame):
     def row_values(tr):
         return ("✓" if tr["included"] else "✗", tr["recorded_at"].replace("T", " ")[5:], tr["label"],
                 fmt(tr["duration_s"], 1), fmt(tr["collected_mL"], 2), fmt(tr["flow_mL_min"], 2),
-                fmt(tr["ica_mean_V"], 4), fmt(tr["oa_mean_raw"], 0), fmt(tr["hall_Hz"], 2),
+                fmt(tr["ica_mean_V"], 4), fmt(tr["oa_mean_Pa"], 2), fmt(tr["hall_Hz"], 2),
                 fmt(tr["hall_pulses_per_mL"], 2))
 
     def toggle_trial(self, _event=None):
@@ -570,7 +570,7 @@ class FlowApp(ttk.Frame):
 
     def refresh_calibration(self):
         key, label = next((k, lab) for k, lab, _ in SENSORS if lab == self.cal_var.get())
-        field = {"ica": "ica_mean_V", "oa": "oa_mean_raw", "hz": "hall_Hz"}[key]
+        field = {"ica": "ica_mean_V", "oa": "oa_mean_Pa", "hz": "hall_Hz"}[key]
         points = [(t["flow_mL_min"], t[field], t["included"]) for t in self.trials
                   if t["flow_mL_min"] is not None and t[field] is not None and not math.isnan(t[field])]
         used = [(x, y) for x, y, inc in points if inc]
@@ -614,7 +614,7 @@ class FlowApp(ttk.Frame):
                     if k not in ("recorded_at", "label", "file"):
                         tr[k] = num(tr[k])
                 tr["ica_mean_V"] = tr["ica_mean_V"] if tr["ica_mean_V"] is not None else float("nan")
-                tr["oa_mean_raw"] = tr["oa_mean_raw"] if tr["oa_mean_raw"] is not None else float("nan")
+                tr["oa_mean_Pa"] = tr["oa_mean_Pa"] if tr["oa_mean_Pa"] is not None else float("nan")
                 tr["hall_Hz"] = tr["hall_Hz"] if tr["hall_Hz"] is not None else float("nan")
                 tr["hall_pulses"] = tr["hall_pulses"] or 0
                 tr["included"] = True
@@ -670,7 +670,7 @@ class FlowApp(ttk.Frame):
                 if key == "ica":
                     parts.append(f"ICA {fmt(m, 4)} V ± {fmt(s * 1000, 2)} mV")
                 elif key == "oa":
-                    parts.append(f"OA {fmt(m, 0)} ± {fmt(s, 1)} counts")
+                    parts.append(f"OA {fmt(m, 2)} ± {fmt(s, 2)} Pa")
                 else:
                     parts.append(f"Hall {fmt(series['hz'][-1], 1)} Hz")
             self.readout_var.set("Last 1 s:  " + "    ".join(parts))

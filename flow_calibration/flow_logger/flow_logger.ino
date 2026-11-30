@@ -4,24 +4,29 @@
 // Wiring (Mega):
 //   ADS1115   VDD=5V, GND, SDA=pin 20, SCL=pin 21, ADDR=GND (0x48)
 //   ICA pressure sensor (analog)  Vout -> ADS1115 A2, plus 5V and GND
-//   OA pressure sensor (DFRobot, I2C)  SDA -> pin 20, SCL -> pin 21 (shared with
-//                                      the ADS1115), plus 5V and GND
+//   OA pressure sensor: DFRobot SEN0343 (LWLP5000, +/-500 Pa differential, I2C)
+//                       SDA -> pin 20, SCL -> pin 21 (shared with the ADS1115), 5V, GND
 //   Hall flow sensor (inlet)  signal -> pin 2, red -> 5V, black -> GND
 //
 // Output (115200 baud):
 //   "BOOT flow_logger"
-//   "I2C 0x48 0x.."          every address that answered on the I2C bus
+//   "I2C 0x48 ..."           every address from 0x01 up that answered on the I2C bus
 //   "INFO ..." / "WARN ..."  what was found for each sensor
 //   "READY"
-//   then "<t_us>,<ica_V>,<oa_raw>,<hall_pulses>" 100 times a second, forever:
+//   then "<t_us>,<ica_V>,<oa_Pa>,<hall_pulses>" 100 times a second, forever:
 //     ica_V        ICA sensor voltage from the ADS1115
-//     oa_raw       OA sensor reading in raw counts ("nan" if it can't be read)
+//     oa_Pa        OA differential pressure in Pa ("nan" if it can't be read).
+//                  Not zeroed: take the zero from a pump-off trial.
+//                  The sensor makes a new reading every ~30 ms, so it updates
+//                  ~30 times a second and repeats in between.
 //     hall_pulses  Hall sensor pulses counted since boot (the GUI turns this into Hz)
 //
-// The OA sensor's model isn't known yet, so it's found by its I2C address.
-// Addresses 0x28 (Honeywell-style bridge sensors) and 0x6D (XGZP6897D/6847D-style)
-// are read as raw counts. Any other address is reported but logs "nan" until
-// a driver is added for it.
+// The SEN0343 sits at I2C address 0x00. That's the "general call" address, which
+// normal I2C scanners skip, and the ADS1115 also answers writes to it. So the
+// sensor is found by reading from 0x00 (only the SEN0343 answers reads there).
+// The protocol follows DFRobot's DFRobot_LWLP library (MIT licence): write
+// 0xAA 0x00 0x80, wait 30 ms, read 7 bytes (status, 3 pressure bytes, 3 temperature
+// bytes); pressure = fraction of full scale * 1200 Pa - 600 Pa.
 //
 // Requires the "Adafruit ADS1X15" library.
 
@@ -36,15 +41,17 @@ const unsigned long PERIOD_US = 10000;  // 100 lines per second
 // output, so it can't clip.
 const adsGain_t ICA_GAIN = GAIN_TWOTHIRDS;
 
+const uint8_t LWLP_ADDR = 0x00;
+const unsigned long LWLP_CONVERT_US = 30000;  // wait this long after triggering a reading
+
 Adafruit_ADS1115 ads;
 bool adsOk = false;
 
-enum OaKind { OA_NONE, OA_HONEYWELL, OA_XGZP, OA_UNKNOWN };
-OaKind oaKind = OA_NONE;
-uint8_t oaAddr = 0;
-long oaRaw = 0;
+bool oaFound = false;
 bool oaValid = false;
-bool xgzpConverting = false;
+float oaPa = 0;
+bool lwlpConverting = false;
+unsigned long lwlpStarted = 0;
 
 volatile unsigned long hallPulses = 0;
 void onHallPulse() { hallPulses++; }
@@ -55,69 +62,41 @@ void printHex(uint8_t a) {
   Serial.print(a, HEX);
 }
 
-bool i2cPresent(uint8_t addr) {
-  Wire.beginTransmission(addr);
-  return Wire.endTransmission() == 0;
+bool lwlpTrigger() {
+  Wire.beginTransmission(LWLP_ADDR);
+  Wire.write(0xAA);
+  Wire.write(0x00);
+  Wire.write(0x80);
+  bool ok = Wire.endTransmission() == 0;
+  lwlpConverting = ok;
+  lwlpStarted = micros();
+  return ok;
 }
 
-void writeReg(uint8_t reg, uint8_t value) {
-  Wire.beginTransmission(oaAddr);
-  Wire.write(reg);
-  Wire.write(value);
-  Wire.endTransmission();
-}
-
-bool readRegs(uint8_t reg, uint8_t *buf, uint8_t n) {
-  Wire.beginTransmission(oaAddr);
-  Wire.write(reg);
-  if (Wire.endTransmission() != 0) return false;
-  if (Wire.requestFrom(oaAddr, n) != n) return false;
-  for (uint8_t i = 0; i < n; i++) buf[i] = Wire.read();
+// Read the result of the last trigger. Returns false if the sensor didn't answer.
+bool lwlpRead(float &pa) {
+  uint8_t d[7];
+  if (Wire.requestFrom(LWLP_ADDR, (uint8_t)7) != 7) return false;
+  for (uint8_t i = 0; i < 7; i++) d[i] = Wire.read();
+  if (d[1] == 0xFF && d[2] == 0xFF && d[3] == 0xFF) return false;  // nobody drove the bus
+  // DFRobot's library uses the top 14 bits; the full 24 bits are the same
+  // fraction of full scale with finer steps.
+  unsigned long raw = ((unsigned long)d[1] << 16) | ((unsigned long)d[2] << 8) | d[3];
+  pa = raw / 16777216.0 * 1200.0 - 600.0;
   return true;
 }
 
-// Honeywell-style sensors: just read 2 bytes. Top 2 bits are status, the rest
-// is a 14-bit bridge count. Status 0 = new reading, 2 = same as last time.
-void readHoneywell() {
-  if (Wire.requestFrom(oaAddr, (uint8_t)2) != 2) {
-    oaValid = false;
+// Never waits: triggers a reading, then picks it up on a pass 30 ms later.
+void serviceLwlp() {
+  if (!lwlpConverting) {
+    lwlpTrigger();
     return;
   }
-  uint8_t hi = Wire.read(), lo = Wire.read();
-  uint8_t status = hi >> 6;
-  if (status == 0 || status == 2) {
-    oaRaw = ((long)(hi & 0x3F) << 8) | lo;
-    oaValid = true;
-  } else {
-    oaValid = false;
-  }
-}
-
-// XGZP-style sensors: start a conversion, and on a later pass, once it's
-// finished, read the 24-bit signed result. Never waits, so the 100 Hz pace holds.
-void serviceXgzp() {
-  if (!xgzpConverting) {
-    writeReg(0x30, 0x0A);  // start a combined pressure + temperature conversion
-    xgzpConverting = true;
-    return;
-  }
-  uint8_t cmd;
-  if (!readRegs(0x30, &cmd, 1)) {
-    oaValid = false;
-    xgzpConverting = false;
-    return;
-  }
-  if (cmd & 0x08) return;  // still converting: keep the last reading
-  uint8_t b[3];
-  if (readRegs(0x06, b, 3)) {
-    long raw = ((long)b[0] << 16) | ((long)b[1] << 8) | b[2];
-    if (raw & 0x800000L) raw -= 0x1000000L;
-    oaRaw = raw;
-    oaValid = true;
-  } else {
-    oaValid = false;
-  }
-  xgzpConverting = false;
+  if (micros() - lwlpStarted < LWLP_CONVERT_US) return;
+  float pa;
+  oaValid = lwlpRead(pa);
+  if (oaValid) oaPa = pa;
+  lwlpTrigger();
 }
 
 void setup() {
@@ -131,17 +110,16 @@ void setup() {
 #if defined(WIRE_HAS_TIMEOUT)
   Wire.setWireTimeout(25000, true);  // 25 ms: a bad I2C connection fails instead of hanging forever
 #endif
+  delay(100);  // let the sensors power up
 
-  // Scan the bus so we can see what's connected.
   Serial.print("I2C");
   uint8_t found = 0;
   for (uint8_t a = 1; a < 127; a++) {
-    if (i2cPresent(a)) {
+    Wire.beginTransmission(a);
+    if (Wire.endTransmission() == 0) {
       Serial.print(' ');
       printHex(a);
       found++;
-      bool isAds = a >= 0x48 && a <= 0x4B;
-      if (!isAds && oaAddr == 0) oaAddr = a;  // first non-ADS1115 device = OA sensor
     }
   }
   if (!found) Serial.print(" none");
@@ -158,24 +136,20 @@ void setup() {
     Serial.println("WARN ADS1115 not found at 0x48 - the ICA sensor will log nan");
   }
 
-  if (oaAddr == 0) {
-    oaKind = OA_NONE;
-    Serial.println("WARN OA sensor: no I2C device found besides the ADS1115 - it will log nan");
-  } else if (oaAddr == 0x28) {
-    oaKind = OA_HONEYWELL;
-    Serial.print("INFO OA sensor: ");
-    printHex(oaAddr);
-    Serial.println(" read as a Honeywell-style 14-bit sensor (raw counts)");
-  } else if (oaAddr == 0x6D) {
-    oaKind = OA_XGZP;
-    Serial.print("INFO OA sensor: ");
-    printHex(oaAddr);
-    Serial.println(" read as an XGZP-style 24-bit sensor (raw counts)");
+  // Look for the SEN0343: trigger a reading and see if anything answers a read.
+  float pa;
+  lwlpTrigger();
+  delay(40);
+  oaFound = lwlpRead(pa);
+  lwlpConverting = false;
+  if (oaFound) {
+    oaPa = pa;
+    oaValid = true;
+    Serial.print("INFO OA sensor: SEN0343 at 0x00, reading ");
+    Serial.print(pa, 2);
+    Serial.println(" Pa (not zeroed)");
   } else {
-    oaKind = OA_UNKNOWN;
-    Serial.print("WARN OA sensor: found ");
-    printHex(oaAddr);
-    Serial.println(" but there's no driver for it yet - it will log nan");
+    Serial.println("WARN OA sensor: SEN0343 didn't answer at 0x00 - check its wiring. It will log nan");
   }
 
   Serial.print("INFO Hall sensor: pin ");
@@ -192,8 +166,7 @@ void loop() {
   float icaV = NAN;
   if (adsOk) icaV = ads.computeVolts(ads.readADC_SingleEnded(ICA_ADS_CHANNEL));
 
-  if (oaKind == OA_HONEYWELL) readHoneywell();
-  else if (oaKind == OA_XGZP) serviceXgzp();
+  if (oaFound) serviceLwlp();
 
   noInterrupts();
   unsigned long pulses = hallPulses;
@@ -205,7 +178,7 @@ void loop() {
   if (isnan(icaV)) Serial.print("nan");
   else Serial.print(icaV, 5);
   Serial.print(',');
-  if (oaValid) Serial.print(oaRaw);
+  if (oaValid) Serial.print(oaPa, 3);
   else Serial.print("nan");
   Serial.print(',');
   Serial.println(pulses);
