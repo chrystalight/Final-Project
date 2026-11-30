@@ -38,7 +38,8 @@ import serial
 import serial.tools.list_ports
 
 import injection_analysis as ia
-from calibration_gui import BAUD, CHANNELS, PlotCanvas, draw_axes, filename_part
+from calibration_gui import (BAUD, CHANNELS, PlotCanvas, draw_axes, filename_part,
+                             no_response_message, port_device, serial_port_choices)
 
 DATA_DIR = ia.HERE / "injection_data"
 LOG_NAME = "injection_log.csv"
@@ -226,7 +227,7 @@ class InjectionApp:
         conn = ttk.LabelFrame(top, text="Arduino")
         conn.grid(row=0, column=0, sticky="nsew", **pad)
         self.port_var = tk.StringVar()
-        self.port_box = ttk.Combobox(conn, textvariable=self.port_var, width=14, state="readonly")
+        self.port_box = ttk.Combobox(conn, textvariable=self.port_var, width=28, state="readonly")
         self.port_box.grid(row=0, column=0, **pad)
         ttk.Button(conn, text="Refresh", command=self.refresh_ports).grid(row=0, column=1, **pad)
         self.connect_btn = ttk.Button(conn, text="Connect", command=self.toggle_connection)
@@ -327,10 +328,10 @@ class InjectionApp:
         self.root.columnconfigure(0, weight=1)
 
     def refresh_ports(self):
-        ports = [p.device for p in serial.tools.list_ports.comports()]
-        self.port_box["values"] = ports
-        if ports and self.port_var.get() not in ports:
-            self.port_var.set(ports[0])
+        labels, best = serial_port_choices()
+        self.port_box["values"] = labels
+        if self.port_var.get() not in labels:
+            self.port_var.set(labels[best if best is not None else 0] if labels else "")
 
     def choose_dir(self):
         folder = filedialog.askdirectory(initialdir=self.dir_var.get())
@@ -460,7 +461,7 @@ class InjectionApp:
             self.connect_btn.config(text="Connect")
             self.record_btn.config(state="disabled")
             return
-        port = self.port_var.get()
+        port = port_device(self.port_var.get())
         if not port:
             messagebox.showerror("No port", "Select the Arduino's serial port.")
             return
@@ -473,9 +474,11 @@ class InjectionApp:
         try:
             ser = serial.Serial(port, BAUD, timeout=0.5)
             opened = time.monotonic()
-            pinged = False
+            pinged = booted = False
             while time.monotonic() - opened < 8:
                 line = ser.readline().decode(errors="replace").strip()
+                if line.startswith("BOOT"):
+                    booted = True
                 if line == "READY":
                     self.events.put(("connected", ser))
                     return
@@ -484,8 +487,7 @@ class InjectionApp:
                 if not line and not pinged and time.monotonic() - opened > 3:
                     ser.write(b"PING\n")  # the board didn't reset on open
                     pinged = True
-            raise TimeoutError("No response. Is calibration_logger.ino uploaded, and the "
-                               "Serial Monitor and the calibration GUI closed?")
+            raise TimeoutError(no_response_message(port, booted))
         except Exception as exc:
             if ser:
                 ser.close()

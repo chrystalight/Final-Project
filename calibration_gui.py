@@ -58,6 +58,44 @@ MEGA_PINS = 16           # Mega analog pins A0-A15
 MONITOR_SOURCES = [ADS_SOURCE] + [f"Mega pin A{i} (direct)" for i in range(MEGA_PINS)]
 
 
+ARDUINO_VIDS = {0x2341, 0x2A03, 0x1A86, 0x10C4}  # Arduino, Arduino.org, CH340 clones, CP210x
+ARDUINO_WORDS = ("arduino", "ch340", "ch341", "usb serial", "usb-serial", "cp210")
+
+
+def serial_port_choices():
+    """Port labels like "COM5  (Arduino Mega 2560)", likely Arduinos first.
+    Returns (labels, index of the best guess or None)."""
+    ports = serial.tools.list_ports.comports()
+
+    def looks_like_arduino(p):
+        return p.vid in ARDUINO_VIDS or any(w in (p.description or "").lower() for w in ARDUINO_WORDS)
+
+    ports = sorted(ports, key=lambda p: (not looks_like_arduino(p), p.device))
+    labels = [f"{p.device}  ({p.description})" if p.description and p.description != p.device
+              else p.device for p in ports]
+    best = 0 if ports and looks_like_arduino(ports[0]) else None
+    return labels, best
+
+
+def port_device(label):
+    """The device name ("COM5") from a port label."""
+    return label.split()[0] if label.strip() else ""
+
+
+def no_response_message(port, booted):
+    """Explain a connection that opened but never got READY."""
+    if booted:
+        return ("The Arduino started but never finished starting up. It's probably stuck "
+                "talking to the ADS1115: check SDA/SCL (pins 20/21) and the ADS1115's power, "
+                "or unplug SDA and SCL, press reset and connect again.")
+    return (f"No response on {port}.\n\n"
+            "- Is this the Arduino's port? It's the one under Tools > Port in the Arduino IDE.\n"
+            "- Is calibration_logger.ino uploaded?\n"
+            "- Are the Serial Monitor/Plotter and the other GUIs closed?\n\n"
+            "If all of that is right, the board may be stuck on the I2C bus: unplug SDA and "
+            "SCL (pins 20/21), press reset and connect again.")
+
+
 def filename_part(text):
     """Make user text safe for a filename."""
     return re.sub(r"[^A-Za-z0-9.\-]", "", text.strip())
@@ -628,10 +666,10 @@ class CalibrationApp:
             self.dir_var.set(folder)
 
     def refresh_ports(self):
-        ports = [p.device for p in serial.tools.list_ports.comports()]
-        self.port_box["values"] = ports
-        if ports and self.port_var.get() not in ports:
-            self.port_var.set(ports[0])
+        labels, best = serial_port_choices()
+        self.port_box["values"] = labels
+        if self.port_var.get() not in labels:
+            self.port_var.set(labels[best if best is not None else 0] if labels else "")
 
     # ---------- connection ----------
 
@@ -644,7 +682,7 @@ class CalibrationApp:
             self.record_btn.config(state="disabled")
             self.monitor_btn.config(state="disabled")
             return
-        port = self.port_var.get()
+        port = port_device(self.port_var.get())
         if not port:
             messagebox.showerror("No port", "Select the Arduino's serial port.")
             return
@@ -657,10 +695,12 @@ class CalibrationApp:
         try:
             ser = serial.Serial(port, BAUD, timeout=0.5)
             opened = time.monotonic()
-            pinged = False
+            pinged = booted = False
             warning = ""
             while time.monotonic() - opened < 8:
                 line = ser.readline().decode(errors="replace").strip()
+                if line.startswith("BOOT"):
+                    booted = True
                 if line.startswith("WARN"):
                     warning = line[5:]
                 if line == "READY":
@@ -672,8 +712,7 @@ class CalibrationApp:
                 if not line and not pinged and time.monotonic() - opened > 3:
                     ser.write(b"PING\n")
                     pinged = True
-            raise TimeoutError("No response. Is calibration_logger.ino uploaded, "
-                               "and the Serial Monitor/Plotter closed?")
+            raise TimeoutError(no_response_message(port, booted))
         except Exception as exc:
             if ser:
                 ser.close()

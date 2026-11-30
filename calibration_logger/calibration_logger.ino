@@ -17,8 +17,9 @@
 //                          (analogRead, 0-5 V, 10 bit) instead of the ADS1115:
 //                          "START", "<t_us>,<volts>" at 250 Hz, "END <n_samples>"
 //
-// If the ADS1115 isn't found at boot, the board prints a WARN line and still
-// says READY, so direct pin reads work with the ADS1115 unplugged.
+// On boot it prints "BOOT calibration_logger" first. If the ADS1115 isn't found,
+// it prints a WARN line and still says READY, so direct pin reads work with the
+// ADS1115 unplugged. An I2C timeout stops a bad SDA/SCL connection from freezing it.
 //   anything else       -> "ERR <reason>"
 //
 // Both LEDs stay on the whole time so they are thermally settled between trials.
@@ -46,11 +47,16 @@ uint8_t cmdLen = 0;
 
 void setup() {
   Serial.begin(115200);
+  Serial.println("BOOT calibration_logger");
   for (uint8_t i = 0; i < NUM_CHANNELS; i++) {
     pinMode(LED_PINS[i], OUTPUT);
     digitalWrite(LED_PINS[i], HIGH);
   }
 
+  Wire.begin();
+#if defined(WIRE_HAS_TIMEOUT)
+  Wire.setWireTimeout(25000, true);  // 25 ms: a bad I2C connection fails instead of hanging forever
+#endif
   adsOk = ads.begin(0x48);
   if (adsOk) {
     ads.setDataRate(RATE_ADS1115_250SPS);
