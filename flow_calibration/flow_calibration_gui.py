@@ -714,7 +714,7 @@ class FlowApp(ttk.Frame):
     def handle_status(self, text):
         if text.startswith("BOOT"):
             self.clear_buffers()
-            self.devices_var.set("Board started")
+            self.devices_var.set("Board started: " + text[5:])
         elif text.startswith(("I2C", "INFO", "WARN")):
             if text.startswith("I2C"):
                 text = "I2C devices found: " + text[4:]
@@ -725,7 +725,7 @@ class FlowApp(ttk.Frame):
         elif text == "READY":
             # Startup went fine: keep what was found, drop the step-by-step progress.
             lines = [line for line in self.devices_var.get().split("\n")
-                     if line and line != "Board started" and not line.endswith("...")]
+                     if line and not line.startswith("Board started") and not line.endswith("...")]
             self.devices_var.set("\n".join(lines))
             self.status_var.set(f"Streaming from {self.port_var.get().split()[0]}")
             self.rec_btn["state"] = "normal"

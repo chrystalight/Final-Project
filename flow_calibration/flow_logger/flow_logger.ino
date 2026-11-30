@@ -149,7 +149,7 @@ void checkBus() {
 
 void setup() {
   Serial.begin(115200);
-  say("BOOT flow_logger");
+  say("BOOT flow_logger v5 (I2C bus check)");  // bump the version whenever this sketch changes
 
   pinMode(HALL_PIN, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(HALL_PIN), onHallPulse, FALLING);
