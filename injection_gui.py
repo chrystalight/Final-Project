@@ -61,19 +61,18 @@ MAX_DURATION_S = 300    # the firmware's limit
 INJECT_DELAY_S = 0.5    # prompt a little after the baseline window ends
 RATE_ONE_HZ = 155.5     # sample rate the firmware achieves on one input, for sizing the live filters
 RATE_TWO_HZ = 80.3      # ... and on two inputs (optical + pressure)
-PRESSURE_CHANNELS = {"A2": 2, "none": None}  # ADS1115 input of the OA pressure sensor
-# Every recording reads all of these at once (firmware "M" command; 10+ = Mega's own pins),
+PRESSURE_CHANNELS = {"ADS A0": 0, "ADS A1": 1, "ADS A2": 2, "ADS A3": 3, "none": None}  # OA pressure input
+# Every recording reads all of these at once (firmware "M" command; 99 = Hall pulses),
 # so whichever input the optical cell is really on, it's in the saved trace.
 # trace column -> (firmware input, label in the live view)
 RECORD_INPUTS = {
-    "ads_A0_V": (0, "OA optical (ADS A0)"),
-    "ads_A1_V": (1, "ICA optical (ADS A1)"),
-    "pressure_V": (2, "OA pressure (ADS A2)"),
+    "ads_A0_V": (0, "ADS A0"),
+    "ads_A1_V": (1, "ADS A1"),
+    "ads_A2_V": (2, "ADS A2"),
+    "ads_A3_V": (3, "ADS A3"),
     "hall_pulses": (99, "Inlet Hall flow"),
-    "mega_A0_V": (10, "Mega A0"),
-    "mega_A1_V": (11, "Mega A1"),
 }
-OPTICAL_COLS = ("ads_A0_V", "ads_A1_V", "mega_A0_V", "mega_A1_V")
+OA_CAL, ICA_CAL = "A0", "A1"  # calibration of each cell (dilution series channel it was on)
 HALL_COL = "hall_pulses"
 DERIV_SMOOTH_S = 0.5    # running mean before differentiating
 DERIV_SPAN_S = 0.25     # derivative = slope over +/- this many seconds
@@ -105,12 +104,7 @@ def derivative(ts, ys):
         out.append((sm[b] - sm[a]) / (ts[b] - ts[a]) if ts[b] > ts[a] else 0.0)
     return sm, out
 # optical source -> (trace column, calibration channel)
-SOURCES = {
-    "ADS A0": ("ads_A0_V", "A0"),
-    "ADS A1 (ICA)": ("ads_A1_V", "A1"),
-    "Mega A0": ("mega_A0_V", "A0"),
-    "Mega A1": ("mega_A1_V", "A1"),
-}
+SOURCES = {f"ADS A{i}": (f"ads_A{i}_V", None) for i in range(4)}
 RATE_ALL_HZ = 53.0      # pass rate with all five inputs, for sizing the live filters
 ZERO_S = 5              # length of the pump-off zero reading
 STOCKS = {"straight dye": 1.0, "50% mix": 0.5, "33% mix": 1 / 3}  # what was injected
@@ -365,8 +359,9 @@ class InjectionApp:
             row=0, column=8, sticky="ew", **pad)
 
         ttk.Label(setup, text="OA pressure").grid(row=1, column=0, sticky="w", **pad)
-        self.pressure_var = tk.StringVar(value="A2")
-        ttk.Combobox(setup, textvariable=self.pressure_var, values=list(PRESSURE_CHANNELS), width=5,
+        self.pressure_var = tk.StringVar(value="ADS A2")
+        self.pressure_var.trace_add("write", lambda *_: self.source_changed())
+        ttk.Combobox(setup, textvariable=self.pressure_var, values=list(PRESSURE_CHANNELS), width=8,
                      state="readonly").grid(row=1, column=1, sticky="w", **pad)
         self.flow_cal_var = tk.StringVar()
         ttk.Label(setup, textvariable=self.flow_cal_var, wraplength=700, justify="left",
@@ -399,7 +394,7 @@ class InjectionApp:
         ttk.Entry(setup, textvariable=self.density_var, width=6).grid(row=3, column=8, sticky="w", **pad)
 
         ttk.Label(setup, text="ICA cell").grid(row=5, column=0, sticky="w", **pad)
-        self.ica_var = tk.StringVar(value="ADS A1 (ICA)")
+        self.ica_var = tk.StringVar(value="ADS A1")
         ttk.Combobox(setup, textvariable=self.ica_var, values=list(SOURCES) + ["none"], width=12,
                      state="readonly").grid(row=5, column=1, columnspan=2, sticky="w", **pad)
         ttk.Label(setup, text="ICA flow (mL/min)").grid(row=5, column=3, sticky="e", **pad)
@@ -532,8 +527,7 @@ class InjectionApp:
                                    (f"d:{col}", f"{label}: rate of change", "Pulses/s per s", 1.0),
                                    (f"x:{col}", f"{label}: total pulses", "Pulses", 1.0)]
             else:
-                third = ("OA flow from it", "Flow (mL/min)", 5.0) if col == "pressure_V" else \
-                    ("absorbance vs its own baseline", "Absorbance", 0.005)
+                third = ("absorbance (or OA flow if it's the pressure sensor)", "", 0.005)
                 self.all_specs += [(f"raw:{col}", f"{label}: raw (grey) and {DERIV_SMOOTH_S:g} s mean",
                                     "Voltage (V)", 0.002),
                                    (f"d:{col}", f"{label}: rate of change", "V/s", 0.002),
@@ -670,7 +664,7 @@ class InjectionApp:
                                  f"range {min(vals):.4f}-{max(vals):.4f} V")
             P[keys[1]].show(dur, [(t, d, colour, 2)], spans, [(0.0, NOTE, "")],
                             note=f"largest rise {max(d):+.4f} V/s, largest fall {min(d):+.4f} V/s")
-            if col == "pressure_V":
+            if col == self.pressure_col():
                 if "flow_series" in res:
                     P[keys[2]].show(dur, [(t, res["flow_series"], colour, 2)], spans, [(0.0, NOTE, "")])
                 else:
@@ -804,7 +798,7 @@ class InjectionApp:
             self.analyse()
 
     def load_calibration(self):
-        channel = SOURCES[self.channel_var.get()][1]
+        channel = OA_CAL
         try:
             self.cal = ia.load_calibration(self.cal_paths, channel)
         except (OSError, ValueError, KeyError) as exc:
@@ -965,7 +959,7 @@ class InjectionApp:
             return
 
         self.recording = {"channel": self.channel_var.get(), "duration": duration,
-                          "cal_channel": SOURCES[self.channel_var.get()][1],
+                          "cal_channel": OA_CAL,
                           "baseline": inputs["baseline"], "injected_text": self.injected_var.get().strip(),
                           "folder": Path(self.dir_var.get()), "pressure": pch, "zero_V": self.zero_V}
         for widget in (self.record_btn, self.connect_btn, self.open_btn, self.reanalyse_btn, self.zero_btn):
@@ -975,7 +969,7 @@ class InjectionApp:
         self.live_cols = {col: [] for col in RECORD_INPUTS}
         self.live_times = []
         self.live_volts = self.live_cols[SOURCES[self.channel_var.get()][0]]
-        self.live_press = self.live_cols["pressure_V"] if pch is not None else []
+        self.live_press = self.live_cols[self.pressure_col()] if pch is not None else []
         self.live = LiveProcessor(inputs["baseline"], RATE_ALL_HZ)
         self.clear_plots(duration)
         self.live_plot.reset(duration, [label for _n, label in RECORD_INPUTS.values()])
@@ -987,6 +981,11 @@ class InjectionApp:
     def pressure_channel(self):
         """ADS1115 input of the pressure sensor, or None."""
         return PRESSURE_CHANNELS.get(self.pressure_var.get()) if hasattr(self, "pressure_var") else None
+
+    def pressure_col(self):
+        """Trace column of the pressure sensor, or None."""
+        pch = self.pressure_channel()
+        return None if pch is None else f"ads_A{pch}_V"
 
     def _record_worker(self, duration, times, cols):
         try:
@@ -1039,9 +1038,9 @@ class InjectionApp:
         rec["folder"].mkdir(parents=True, exist_ok=True)
         path = rec["folder"] / f"{rec['cal_channel']}_inject_{injected}mLdye_{stamp:%Y%m%d-%H%M%S}.csv"
         volts = cols[SOURCES[rec["channel"]][0]]
-        extra = {c: v for c, v in cols.items() if c != "pressure_V"}
-        ia.write_trace(path, times, volts, cols["pressure_V"], rec["zero_V"], extra)
-        self.trace = {"times": times, "volts": volts, "pressure": cols["pressure_V"],
+        press = cols[f"ads_A{rec['pressure']}_V"] if rec["pressure"] is not None else None
+        ia.write_trace(path, times, volts, press, rec["zero_V"], cols)
+        self.trace = {"times": times, "volts": volts, "pressure": press,
                       "zero_V": rec["zero_V"], "path": path, "inputs": dict(cols)}
         self.progress_var.set(f"Saved {path.name}")
         self.recording = self.record_start = None  # so changing the source below re-analyses
@@ -1119,6 +1118,8 @@ class InjectionApp:
             times, volts, pressure = ia.read_trace(path)
             zero = ia.read_trace_zero(path)
             inputs = ia.read_trace_inputs(path)
+            if "pressure_V" in inputs and "ads_A2_V" not in inputs:
+                inputs["ads_A2_V"] = inputs["pressure_V"]  # older trace: pressure was on A2
         except (OSError, ValueError, KeyError) as exc:
             messagebox.showerror("Couldn't open the trace", str(exc))
             return
@@ -1150,7 +1151,9 @@ class InjectionApp:
         try:
             res = ia.analyze(tr["times"], volts, self.cal, inputs["injected"], inputs["flow"],
                              inputs["flow_unc"] / 100, inputs["baseline"],
-                             pressure_V=tr["pressure"], flow_cal=self.flow_cal, zero_V=tr["zero_V"],
+                             pressure_V=(tr.get("inputs") or {}).get(self.pressure_col(), tr["pressure"])
+                             if self.pressure_col() else None,
+                             flow_cal=self.flow_cal, zero_V=tr["zero_V"],
                              stock_fraction=inputs["stock_fraction"])
         except ValueError as exc:
             messagebox.showerror("Couldn't analyse the trace", str(exc))
@@ -1186,7 +1189,7 @@ class InjectionApp:
         source = self.ica_var.get()
         if source == "none":
             return "ICA cell: not analysed (set ICA cell to analyse it)"
-        col, cal_channel = SOURCES[source]
+        col, cal_channel = SOURCES[source][0], ICA_CAL
         volts = (tr.get("inputs") or {}).get(col)
         if not volts:
             return f"ICA cell: {source} isn't in this trace"
