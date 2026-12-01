@@ -362,7 +362,7 @@ class InjectionApp:
         setup.columnconfigure(7, weight=1)
 
         ttk.Label(setup, text="OA cell").grid(row=0, column=0, sticky="w", **pad)
-        self.channel_var = tk.StringVar(value="ADS A0")
+        self.channel_var = tk.StringVar(value="ADS A1")
         ttk.Combobox(setup, textvariable=self.channel_var, values=list(SOURCES), width=8,
                      state="readonly").grid(row=0, column=1, sticky="w", **pad)
         self.channel_var.trace_add("write", lambda *_: self.source_changed())
@@ -408,7 +408,7 @@ class InjectionApp:
         ttk.Entry(setup, textvariable=self.density_var, width=6).grid(row=3, column=8, sticky="w", **pad)
 
         ttk.Label(setup, text="ICA cell").grid(row=5, column=0, sticky="w", **pad)
-        self.ica_var = tk.StringVar(value="ADS A1")
+        self.ica_var = tk.StringVar(value="ADS A0")
         ttk.Combobox(setup, textvariable=self.ica_var, values=list(SOURCES) + ["none"], width=12,
                      state="readonly").grid(row=5, column=1, columnspan=2, sticky="w", **pad)
         ttk.Label(setup, text="ICA flow (mL/min)").grid(row=5, column=3, sticky="e", **pad)
