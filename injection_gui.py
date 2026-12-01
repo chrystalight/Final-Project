@@ -1,19 +1,25 @@
-"""Injection test: record a dye injection on one optical cell and work out how
-much dye went past it, showing every step of the processing.
+"""Injection test: record a dye injection on the OA optical cell together with
+the OA pressure sensor, and work out how much dye went past the cell, showing
+every step of the processing.
 
-Pairs with calibration_logger/calibration_logger.ino, the same firmware as the
-calibration GUI. Choose the channel, enter the dye volume injected and the
-flow through that outlet, press Record, and inject when prompted (after the
-baseline). Four plots follow the processing in order:
+Pairs with calibration_logger/calibration_logger.ino (v2 or later), the same
+firmware as the calibration GUI. Wiring on the ADS1115: OA OPT101 on A0, OA
+pressure sensor on A2.
 
-  1. raw voltage from the ADC                                  (live)
-  2. filtered voltage: running median, then running mean      (live)
-  3. absorbance log10(I0 / V), with I0 from the baseline       (live)
-  4. dye fraction from the channel's calibration curve         (after recording)
+With the pump off, press "Zero flow (pump off)" once per session. Then start
+the pump, enter the volume injected, press Record, and inject when prompted
+(after the baseline). Six plots follow the processing in order:
+
+  1. raw voltage from the OPT101                                (live)
+  2. filtered voltage: running median, then running mean       (live)
+  3. absorbance log10(I0 / V), with I0 from the baseline        (live)
+  4. dye fraction from the cell's calibration curve             (after recording)
+  5. OA flow Q(t) from the pressure sensor's flow calibration   (live)
+  6. dye flow Q(t) x c(t); its area is the dye volume           (after recording)
 
 After the recording the dye pulse is integrated (see injection_analysis.py)
-and the dye volume, recovery and implied flow are shown with ±2σ
-uncertainties.
+and the dye volume (and mass), recovery and implied flow are shown with ±2σ
+uncertainties. Entering a flow by hand overrides the pressure sensor.
 
 Each recording is saved to injection_data/ as a raw trace CSV plus a
 _processed.csv of the signals behind the result, and every analysis is
@@ -42,21 +48,29 @@ from calibration_gui import (BAUD, CHANNELS, PlotCanvas, draw_axes, filename_par
                              no_response_message, port_device, serial_port_choices)
 
 DATA_DIR = ia.HERE / "injection_data"
-LOG_NAME = "injection_log.csv"
 LOG_FIELDS = [
-    "analysed_at", "trace", "channel", "injected_mL", "flow_mL_min", "flow_unc_pct", "baseline_s",
-    "I0_V", "sigma_base_A", "pulse_start_s", "pulse_end_s", "peak_fraction", "integral_s",
-    "sd_integral_s", "dye_mL", "sd_dye_mL", "recovery", "sd_recovery", "implied_flow_mL_min",
-    "sd_implied_flow", "above_range", "calibration_files", "warnings",
+    "analysed_at", "trace", "channel", "injected_mL", "stock", "stock_fraction", "flow_source",
+    "flow_mL_min", "flow_unc_pct", "pressure_zero_V", "mean_flow_mL_min", "sd_mean_flow",
+    "baseline_s", "I0_V", "sigma_base_A", "pulse_start_s", "pulse_end_s", "peak_fraction",
+    "integral_s", "sd_integral_s", "dye_mL", "sd_dye_mL", "dye_density_g_mL", "dye_mg",
+    "recovery", "sd_recovery", "implied_flow_mL_min", "sd_implied_flow", "above_range",
+    "calibration_files", "flow_calibration_files", "warnings",
 ]  # sd_ columns are 1σ
+LOG_NAME = "injection_log_v2.csv"  # new columns, so a new file next to the old injection_log.csv
 MAX_DURATION_S = 300    # the firmware's limit
 INJECT_DELAY_S = 0.5    # prompt a little after the baseline window ends
-NOMINAL_RATE_HZ = 155.5  # sample rate the firmware achieves, for sizing the live filters
+RATE_ONE_HZ = 155.5     # sample rate the firmware achieves on one input, for sizing the live filters
+RATE_TWO_HZ = 80.3      # ... and on two inputs (optical + pressure)
+PRESSURE_CHANNELS = {"A2": 2, "A3": 3, "none": None}  # ADS1115 input of the OA pressure sensor
+ZERO_S = 5              # length of the pump-off zero reading
+STOCKS = {"straight dye": 1.0, "50% mix": 0.5, "33% mix": 1 / 3}  # what was injected
 
 RAW = "#7a7a7a"
 FILTERED = "#1f5fbf"
 ABSORB = "#7b3fa0"
 FRACTION = "#2a7d4b"
+FLOW = "#1f8a9a"
+FLUX = "#b5651d"
 BASE_SHADE = "#ececec"
 PULSE_SHADE = "#f6d2b3"
 LIMIT = "#c0392b"
@@ -84,7 +98,7 @@ class TracePlot(PlotCanvas):
     def __init__(self, parent, ylabel, empty_text, min_span):
         self.ylabel, self.empty_text, self.min_span = ylabel, empty_text, min_span
         self.xmax, self.traces, self.spans, self.lines, self.fill = 10.0, [], [], [], None
-        super().__init__(parent, width=480, height=200)
+        super().__init__(parent, width=480, height=150)
         self.note_var = tk.StringVar()
         ttk.Label(self, textvariable=self.note_var, foreground=NOTE).pack(anchor="w", padx=4)
 
@@ -151,10 +165,10 @@ class LiveProcessor:
     provisional and are recomputed as more samples come in. The final result always
     comes from analyze() on the complete trace."""
 
-    def __init__(self, baseline_s):
+    def __init__(self, baseline_s, rate_hz):
         self.baseline_s = baseline_s
-        self.hm = round(ia.MEDIAN_S * NOMINAL_RATE_HZ / 2)      # median half-window
-        self.hs = max(1, round(ia.SMOOTH_S * NOMINAL_RATE_HZ)) // 2  # mean half-window
+        self.hm = round(ia.MEDIAN_S * rate_hz / 2)      # median half-window
+        self.hs = max(1, round(ia.SMOOTH_S * rate_hz)) // 2  # mean half-window
         self.median, self.smooth, self.A = [], [], []
         self.med_final = self.smooth_final = 0
         self.i0 = None
@@ -202,15 +216,21 @@ class InjectionApp:
         self.events = queue.Queue()  # (kind, payload) from worker threads
         self.recording = None        # settings of the recording in progress
         self.record_start = None
-        self.live_times, self.live_volts = [], []
+        self.live_times, self.live_volts, self.live_press = [], [], []
         self.live = None             # LiveProcessor during a recording
         self.plot_tick = 0
         self.cal_paths = ia.default_calibration_paths()
         self.cal = None
-        self.trace = None            # (times, volts, path) of the trace on screen
+        self.flow_cal_paths = ia.default_flow_calibration_paths()
+        self.flow_cal = None
+        self.zero_V = None           # pump-off pressure voltage measured this session
+        self.zeroing = False
+        self.trace = None            # {"times", "volts", "pressure", "zero_V", "path"} on screen
         self._build_ui()
         self.refresh_ports()
         self.load_calibration()
+        self.load_flow_calibration()
+        self.show_zero()
         self.clear_plots(10)
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.after(50, self.poll_events)
@@ -239,8 +259,8 @@ class InjectionApp:
         setup.grid(row=0, column=1, sticky="nsew", **pad)
         setup.columnconfigure(7, weight=1)
 
-        ttk.Label(setup, text="Channel").grid(row=0, column=0, sticky="w", **pad)
-        self.channel_var = tk.StringVar(value="A1")
+        ttk.Label(setup, text="Optical cell").grid(row=0, column=0, sticky="w", **pad)
+        self.channel_var = tk.StringVar(value="A0")
         ttk.Combobox(setup, textvariable=self.channel_var, values=list(CHANNELS), width=5,
                      state="readonly").grid(row=0, column=1, sticky="w", **pad)
         self.channel_var.trace_add("write", lambda *_: self.load_calibration())
@@ -248,32 +268,54 @@ class InjectionApp:
         ttk.Label(setup, textvariable=self.cal_var, wraplength=700, justify="left",
                   foreground=NOTE).grid(row=0, column=2, columnspan=6, sticky="w", **pad)
         ttk.Button(setup, text="Calibration files...", command=self.choose_calibration).grid(
-            row=0, column=8, sticky="e", **pad)
+            row=0, column=8, sticky="ew", **pad)
 
-        ttk.Label(setup, text="Dye injected (mL)").grid(row=1, column=0, columnspan=2, sticky="w", **pad)
+        ttk.Label(setup, text="OA pressure").grid(row=1, column=0, sticky="w", **pad)
+        self.pressure_var = tk.StringVar(value="A2")
+        ttk.Combobox(setup, textvariable=self.pressure_var, values=list(PRESSURE_CHANNELS), width=5,
+                     state="readonly").grid(row=1, column=1, sticky="w", **pad)
+        self.flow_cal_var = tk.StringVar()
+        ttk.Label(setup, textvariable=self.flow_cal_var, wraplength=700, justify="left",
+                  foreground=NOTE).grid(row=1, column=2, columnspan=6, sticky="w", **pad)
+        ttk.Button(setup, text="Flow calibration...", command=self.choose_flow_calibration).grid(
+            row=1, column=8, sticky="ew", **pad)
+
+        self.zero_btn = ttk.Button(setup, text="Zero flow (pump off)", command=self.start_zero,
+                                   state="disabled")
+        self.zero_btn.grid(row=2, column=0, columnspan=2, sticky="w", **pad)
+        self.zero_var = tk.StringVar()
+        ttk.Label(setup, textvariable=self.zero_var, foreground=NOTE).grid(
+            row=2, column=2, columnspan=7, sticky="w", **pad)
+
+        ttk.Label(setup, text="Injected (mL)").grid(row=3, column=0, sticky="w", **pad)
         self.injected_var = tk.StringVar()
-        ttk.Entry(setup, textvariable=self.injected_var, width=8).grid(row=1, column=2, sticky="w", **pad)
-        ttk.Label(setup, text="Flow (mL/min)").grid(row=1, column=3, sticky="e", **pad)
+        ttk.Entry(setup, textvariable=self.injected_var, width=8).grid(row=3, column=1, sticky="w", **pad)
+        self.stock_var = tk.StringVar(value="straight dye")
+        ttk.Combobox(setup, textvariable=self.stock_var, values=list(STOCKS), width=12,
+                     state="readonly").grid(row=3, column=2, sticky="w", **pad)
+        ttk.Label(setup, text="Flow (mL/min)").grid(row=3, column=3, sticky="e", **pad)
         self.flow_var = tk.StringVar()
-        ttk.Entry(setup, textvariable=self.flow_var, width=8).grid(row=1, column=4, sticky="w", **pad)
-        ttk.Label(setup, text="±").grid(row=1, column=5, sticky="e")
+        ttk.Entry(setup, textvariable=self.flow_var, width=8).grid(row=3, column=4, sticky="w", **pad)
+        ttk.Label(setup, text="±").grid(row=3, column=5, sticky="e")
         self.flow_unc_var = tk.StringVar(value="5")
-        ttk.Entry(setup, textvariable=self.flow_unc_var, width=4).grid(row=1, column=6, sticky="w", **pad)
-        ttk.Label(setup, text="%   (flow can be left blank)", foreground=NOTE).grid(
-            row=1, column=7, sticky="w")
+        ttk.Entry(setup, textvariable=self.flow_unc_var, width=4).grid(row=3, column=6, sticky="w", **pad)
+        ttk.Label(setup, text="%   (leave flow blank to use the pressure sensor)        "
+                              "Dye density (g/mL)", foreground=NOTE).grid(row=3, column=7, sticky="w")
+        self.density_var = tk.StringVar(value="1.00")
+        ttk.Entry(setup, textvariable=self.density_var, width=6).grid(row=3, column=8, sticky="w", **pad)
 
-        ttk.Label(setup, text="Baseline (s)").grid(row=2, column=0, columnspan=2, sticky="w", **pad)
+        ttk.Label(setup, text="Baseline (s)").grid(row=4, column=0, sticky="w", **pad)
         self.baseline_var = tk.StringVar(value="5")
         ttk.Spinbox(setup, textvariable=self.baseline_var, from_=2, to=30, increment=1, width=6).grid(
-            row=2, column=2, sticky="w", **pad)
-        ttk.Label(setup, text="Record for (s)").grid(row=2, column=3, sticky="e", **pad)
+            row=4, column=1, sticky="w", **pad)
+        ttk.Label(setup, text="Record for (s)").grid(row=4, column=3, sticky="e", **pad)
         self.duration_var = tk.StringVar(value="60")
         ttk.Spinbox(setup, textvariable=self.duration_var, from_=10, to=MAX_DURATION_S, increment=10,
-                    width=6).grid(row=2, column=4, sticky="w", **pad)
-        ttk.Label(setup, text="Save to").grid(row=2, column=5, columnspan=2, sticky="e", **pad)
+                    width=6).grid(row=4, column=4, sticky="w", **pad)
+        ttk.Label(setup, text="Save to").grid(row=4, column=5, columnspan=2, sticky="e", **pad)
         self.dir_var = tk.StringVar(value=str(DATA_DIR))
-        ttk.Entry(setup, textvariable=self.dir_var).grid(row=2, column=7, sticky="ew", **pad)
-        ttk.Button(setup, text="Browse", command=self.choose_dir).grid(row=2, column=8, sticky="e", **pad)
+        ttk.Entry(setup, textvariable=self.dir_var).grid(row=4, column=7, sticky="ew", **pad)
+        ttk.Button(setup, text="Browse", command=self.choose_dir).grid(row=4, column=8, sticky="ew", **pad)
 
         controls = ttk.Frame(self.root)
         controls.grid(row=1, column=0, sticky="ew", padx=6)
@@ -291,8 +333,8 @@ class InjectionApp:
 
         plots = ttk.Frame(self.root)
         plots.grid(row=2, column=0, sticky="nsew")
-        for i in range(2):
-            plots.columnconfigure(i, weight=1)
+        for i in range(3):
+            plots.columnconfigure(i % 2, weight=1)
             plots.rowconfigure(i, weight=1)
         specs = [
             ("1  Raw voltage from the ADC", "Voltage (V)", 0.002),
@@ -300,8 +342,11 @@ class InjectionApp:
              f"{ia.SMOOTH_S:g} s running mean (noise)", "Voltage (V)", 0.002),
             ("3  Absorbance  A = log₁₀(I₀ / V),  I₀ = mean of the filtered baseline",
              "Absorbance", 0.005),
-            ("4  Dye fraction from the calibration curve;  shaded area = ∫c dt",
+            ("4  Dye fraction c from the calibration curve;  shaded area = ∫c dt",
              "Dye fraction", 0.005),
+            (f"5  OA flow Q from the pressure sensor ({ia.FLOW_SMOOTH_S:g} s running mean)",
+             "Flow (mL/min)", 5.0),
+            ("6  Dye flow Q·c;  shaded area = dye volume past the cell", "Dye flow (mL/s)", 0.001),
         ]
         self.plots = []
         for i, (title, ylabel, span) in enumerate(specs):
@@ -314,15 +359,15 @@ class InjectionApp:
         result = ttk.LabelFrame(self.root, text="Result (±2σ)")
         result.grid(row=3, column=0, sticky="ew", **pad)
         big = ("TkDefaultFont", 14, "bold")
-        self.big_vars = [tk.StringVar() for _ in range(3)]
+        self.big_vars = [tk.StringVar() for _ in range(4)]
         for i, var in enumerate(self.big_vars):
             ttk.Label(result, textvariable=var, font=big).grid(row=0, column=i, sticky="w", padx=10, pady=3)
         self.detail_var = tk.StringVar()
         ttk.Label(result, textvariable=self.detail_var, justify="left").grid(
-            row=1, column=0, columnspan=3, sticky="w", padx=10)
+            row=1, column=0, columnspan=4, sticky="w", padx=10)
         self.warning_var = tk.StringVar()
         ttk.Label(result, textvariable=self.warning_var, foreground="#b03a2e", justify="left",
-                  wraplength=1100).grid(row=2, column=0, columnspan=3, sticky="w", padx=10, pady=(0, 4))
+                  wraplength=1100).grid(row=2, column=0, columnspan=4, sticky="w", padx=10, pady=(0, 4))
 
         self.root.rowconfigure(2, weight=1)
         self.root.columnconfigure(0, weight=1)
@@ -343,7 +388,10 @@ class InjectionApp:
     def clear_plots(self, duration):
         texts = ["Press Record to start", "The filtered voltage appears here as it records",
                  "Absorbance appears here as it records",
-                 "The dye fraction is calculated when the recording ends"]
+                 "The dye fraction is calculated when the recording ends",
+                 "The OA flow appears here as it records" if self.pressure_channel() is not None
+                 else "No pressure sensor selected: enter the flow by hand",
+                 "The dye flow is calculated when the recording ends"]
         for plot, text in zip(self.plots, texts):
             plot.show(duration, empty_text=text)
 
@@ -355,8 +403,15 @@ class InjectionApp:
         live.update(times, volts)
         dur = rec["duration"]
         base = [(0, rec["baseline"], BASE_SHADE, "baseline")]
-        raw_plot, filt_plot, abs_plot, _ = self.plots
+        raw_plot, filt_plot, abs_plot, _, flow_plot, _ = self.plots
         raw_plot.show(dur, [(times, volts, RAW)], base)
+        press = self.live_press[:n]
+        if press and self.flow_cal:
+            smooth = ia.moving_average(press, max(1, round(ia.FLOW_SMOOTH_S * RATE_TWO_HZ)))
+            flows = [self.flow_cal.flow(v, self.zero_V) for v in smooth]
+            flow_plot.show(dur, [(times, flows, FLOW)], base, [(0.0, NOTE, "")],
+                           note=f"now {statistics.fmean(flows[-80:]):.0f} mL/min, "
+                                f"pressure {statistics.fmean(press[-80:]):.4f} V")
         i0_line = [(live.i0, LIMIT, f"I₀ = {live.i0:.4f} V" + ("" if live.i0_final else " (so far)"))] \
             if live.i0 else []
         filt_plot.show(dur, [(times, live.smooth, FILTERED)], base, i0_line)
@@ -374,8 +429,32 @@ class InjectionApp:
             s, e = res["start_index"], res["end_index"]
             spans.append((t[s], t[e], PULSE_SHADE, "pulse"))
             pulse_note = f"pulse {t[s]:.1f}-{t[e]:.1f} s"
-        raw_plot, filt_plot, abs_plot, frac_plot = self.plots
+        raw_plot, filt_plot, abs_plot, frac_plot, flow_plot, flux_plot = self.plots
         raw_plot.show(dur, [(t, res["volts"], RAW)], spans, note=f"{len(t)} samples, {res['rate_Hz']:.0f} Hz")
+        if "flow_series" in res:
+            fc = res["flow_cal"]
+            unsmoothed = [fc.flow(v, res["zero_V"]) for v in res["pressure_V"]]
+            lines = [(0.0, NOTE, "")]
+            if res["flow_source"] == "entered":
+                lines.append((res["flow_mL_min"], LIMIT, f"entered {res['flow_mL_min']:g} mL/min (used)"))
+            note = "grey: unsmoothed"
+            if "mean_flow_mL_min" in res:
+                note += (f",  mean over the pulse {res['mean_flow_mL_min']:.1f} "
+                         f"± {2 * res['sd_mean_flow']:.1f} mL/min")
+            flow_plot.show(dur, [(t, unsmoothed, "#d6d6d6"), (t, res["flow_series"], FLOW)], spans,
+                           lines, note=note)
+        elif res["flow_source"] == "entered":
+            flow_plot.show(dur, [(t, [res["flow_mL_min"]] * len(t), FLOW)], spans,
+                           note="flow entered by hand (no pressure trace)")
+        else:
+            flow_plot.show(dur, empty_text="No pressure trace and no flow entered")
+        if res.get("dye_flux"):
+            flux = res["dye_flux"]
+            flux_plot.show(dur, [(t, flux, FLUX)], spans[:1], [(0.0, NOTE, "")],
+                           fill=(t[s:e + 1], flux[s:e + 1], PULSE_SHADE),
+                           note=f"∫Q·c dt = {res['dye_mL']:.4f} mL of straight dye")
+        else:
+            flux_plot.show(dur, empty_text="Needs a dye pulse and a flow")
         filt_plot.show(dur, [(t, res["volts"], "#d6d6d6"), (t, res["smooth_V"], FILTERED)], spans,
                        [(res["I0_V"], LIMIT, f"I₀ = {res['I0_V']:.4f} V")], note="grey: raw")
         abs_plot.show(dur, [(t, res["A"], ABSORB)], spans,
@@ -404,6 +483,40 @@ class InjectionApp:
             return
         names = ", ".join(self.display_path(p) for p in self.cal.sources)
         self.cal_var.set(f"Calibration {channel}: {self.cal.describe()}. From {names}")
+
+    def load_flow_calibration(self):
+        try:
+            self.flow_cal = ia.load_flow_calibration(self.flow_cal_paths)
+        except (OSError, ValueError, KeyError) as exc:
+            self.flow_cal = None
+            self.flow_cal_var.set(f"No flow calibration: {exc}")
+            return
+        names = ", ".join(self.display_path(p) for p in self.flow_cal.sources)
+        self.flow_cal_var.set(f"Flow: {self.flow_cal.describe()}. From {names}")
+        self.show_zero()
+
+    def choose_flow_calibration(self):
+        paths = filedialog.askopenfilenames(
+            title="Flow calibration summaries to use", initialdir=str(ia.FLOW_CAL_DIR),
+            filetypes=[("Flow calibration summary", f"{ia.FLOW_SUMMARY_STEM}*.csv"), ("CSV files", "*.csv")])
+        if paths:
+            self.flow_cal_paths = [Path(p) for p in paths]
+            self.load_flow_calibration()
+            if self.trace:
+                self.analyse()
+
+    def show_zero(self):
+        if not hasattr(self, "zero_var"):
+            return
+        cal_zero = f"{self.flow_cal.v0:.4f} V" if self.flow_cal else "?"
+        if self.zero_V is None:
+            self.zero_var.set(f"Not zeroed this session: using the calibration's zero flow voltage "
+                              f"({cal_zero}). With the pump off and the lines full, press Zero.")
+        else:
+            shift = (f", {self.flow_cal.flow(self.flow_cal.v0, self.zero_V):+.1f} mL/min vs the "
+                     f"calibration's zero" if self.flow_cal else "")
+            self.zero_var.set(f"Zero flow = {self.zero_V:.4f} V (pump off, {self.zero_time:%H:%M}); "
+                              f"calibration's zero {cal_zero}{shift}")
 
     @staticmethod
     def display_path(path):
@@ -442,7 +555,10 @@ class InjectionApp:
 
         try:
             return {
-                "injected": number(self.injected_var, "Dye injected"),
+                "injected": number(self.injected_var, "Volume injected"),
+                "stock": self.stock_var.get(),
+                "stock_fraction": STOCKS[self.stock_var.get()],
+                "density": number(self.density_var, "Dye density"),
                 "flow": number(self.flow_var, "Flow"),
                 "flow_unc": number(self.flow_unc_var, "Flow uncertainty", required=True, allow_zero=True),
                 "baseline": number(self.baseline_var, "Baseline", required=True),
@@ -460,6 +576,7 @@ class InjectionApp:
             self.conn_status.set("Not connected")
             self.connect_btn.config(text="Connect")
             self.record_btn.config(state="disabled")
+            self.zero_btn.config(state="disabled")
             return
         port = port_device(self.port_var.get())
         if not port:
@@ -511,26 +628,36 @@ class InjectionApp:
                 "No calibration", f"There's no calibration for {self.channel_var.get()}, so the "
                 "trace can be recorded and saved but not analysed. Record anyway?"):
             return
+        pch = self.pressure_channel()
+        if pch is not None and self.flow_cal is None and not inputs["flow"] and not messagebox.askokcancel(
+                "No flow calibration", "There's no flow calibration, so the pressure is recorded "
+                "but can't give the flow, and without a flow there's no dye volume. Record anyway?"):
+            return
 
         self.recording = {"channel": self.channel_var.get(), "duration": duration,
                           "baseline": inputs["baseline"], "injected_text": self.injected_var.get().strip(),
-                          "folder": Path(self.dir_var.get())}
-        for widget in (self.record_btn, self.connect_btn, self.open_btn, self.reanalyse_btn):
+                          "folder": Path(self.dir_var.get()), "pressure": pch, "zero_V": self.zero_V}
+        for widget in (self.record_btn, self.connect_btn, self.open_btn, self.reanalyse_btn, self.zero_btn):
             widget.config(state="disabled")
         for var in self.big_vars + [self.detail_var, self.warning_var]:
             var.set("")
-        self.live_times, self.live_volts = [], []
-        self.live = LiveProcessor(inputs["baseline"])
+        self.live_times, self.live_volts, self.live_press = [], [], []
+        self.live = LiveProcessor(inputs["baseline"], RATE_ONE_HZ if pch is None else RATE_TWO_HZ)
         self.clear_plots(duration)
         self.record_start = time.monotonic()
         threading.Thread(target=self._record_worker,
-                         args=(CHANNELS[self.recording["channel"]], duration,
-                               self.live_times, self.live_volts), daemon=True).start()
+                         args=(CHANNELS[self.recording["channel"]], pch, duration,
+                               self.live_times, self.live_volts, self.live_press), daemon=True).start()
 
-    def _record_worker(self, channel, duration, times, volts):
+    def pressure_channel(self):
+        """ADS1115 input of the pressure sensor, or None."""
+        return PRESSURE_CHANNELS.get(self.pressure_var.get()) if hasattr(self, "pressure_var") else None
+
+    def _record_worker(self, channel, pch, duration, times, volts, press):
         try:
             self.ser.reset_input_buffer()
-            self.ser.write(f"R {channel} {int(duration * 1000)}\n".encode())
+            ms = int(duration * 1000)
+            self.ser.write((f"R {channel} {ms}\n" if pch is None else f"M {ms} {channel} {pch}\n").encode())
             started, expected = False, None
             deadline = time.monotonic() + duration + 5
             while expected is None:
@@ -544,34 +671,37 @@ class InjectionApp:
                     if "duration" in reason:
                         reason += (" (the Arduino still has the old 60 s limit: upload "
                                    "calibration_logger.ino again)")
+                    if "unknown command" in reason or "channel out of range" in reason:
+                        reason += (" (the Arduino has the old calibration_logger, which can't read "
+                                   "the pressure sensor: upload calibration_logger.ino again)")
                     raise RuntimeError(f"Arduino: {reason}")
                 if line == "START":
                     started = True
                 elif line.startswith("END"):
                     expected = int(line.split()[1])
                 elif started:
-                    t_us, v = line.split(",")
-                    t_s, v_V = int(t_us) / 1e6, float(v)
-                    times.append(t_s)  # times first, so len(volts) never exceeds len(times)
+                    parts = line.split(",")
+                    t_s, v_V = int(parts[0]) / 1e6, float(parts[1])
+                    if pch is not None:
+                        press.append(float(parts[2]))
+                    times.append(t_s)  # times before volts, so len(volts) never exceeds len(times)
                     volts.append(v_V)
             if len(volts) != expected:
                 raise RuntimeError(f"Received {len(volts)} of {expected} samples; the recording "
                                    "was not saved. Try again.")
-            self.events.put(("recording_done", (times, volts)))
+            self.events.put(("recording_done", (times, volts, press if pch is not None else None)))
         except Exception as exc:
             self.events.put(("recording_error", str(exc)))
 
-    def finish_recording(self, times, volts):
+    def finish_recording(self, times, volts, press):
         rec = self.recording
         injected = filename_part(rec["injected_text"]) or "unknown"
         stamp = datetime.now()
         rec["folder"].mkdir(parents=True, exist_ok=True)
         path = rec["folder"] / f"{rec['channel']}_inject_{injected}mLdye_{stamp:%Y%m%d-%H%M%S}.csv"
-        with open(path, "w", newline="") as f:
-            writer = csv.writer(f)
-            writer.writerow(["time_s", "voltage_V"])
-            writer.writerows((f"{t:.6f}", f"{v:.5f}") for t, v in zip(times, volts))
-        self.trace = (times, volts, path)
+        ia.write_trace(path, times, volts, press, rec["zero_V"])
+        self.trace = {"times": times, "volts": volts, "pressure": press, "zero_V": rec["zero_V"],
+                      "path": path}
         self.progress_var.set(f"Saved {path.name}")
         if self.channel_var.get() != rec["channel"]:
             self.channel_var.set(rec["channel"])  # analyse with the recorded cell's calibration
@@ -584,9 +714,55 @@ class InjectionApp:
         self.live = None
         self.prompt_var.set("")
         self.record_btn.config(state="normal" if self.ser else "disabled")
+        self.zero_btn.config(state="normal" if self.ser else "disabled")
         self.connect_btn.config(state="normal")
         self.open_btn.config(state="normal")
         self.reanalyse_btn.config(state="normal" if self.trace else "disabled")
+
+    # ---------- pump-off zero ----------
+
+    def start_zero(self):
+        pch = self.pressure_channel()
+        if pch is None:
+            messagebox.showerror("No pressure sensor", "Choose the pressure sensor's input first.")
+            return
+        if not messagebox.askokcancel(
+                "Zero flow", f"Turn the pump OFF and make sure the pressure lines are full and "
+                f"still. The pressure is then averaged for {ZERO_S} s. Ready?"):
+            return
+        self.zeroing = True
+        for widget in (self.record_btn, self.connect_btn, self.zero_btn):
+            widget.config(state="disabled")
+        self.progress_var.set(f"Zeroing: reading the pressure for {ZERO_S} s...")
+        threading.Thread(target=self._zero_worker, args=(pch,), daemon=True).start()
+
+    def _zero_worker(self, pch):
+        try:
+            self.ser.reset_input_buffer()
+            self.ser.write(f"R {pch} {ZERO_S * 1000}\n".encode())
+            values, started = [], False
+            deadline = time.monotonic() + ZERO_S + 5
+            while True:
+                if time.monotonic() > deadline:
+                    raise TimeoutError("The Arduino stopped responding while zeroing.")
+                line = self.ser.readline().decode(errors="replace").strip()
+                if line.startswith("ERR"):
+                    reason = line[4:]
+                    if "channel out of range" in reason:
+                        reason += (" (the Arduino has the old calibration_logger: upload "
+                                   "calibration_logger.ino again)")
+                    raise RuntimeError(f"Arduino: {reason}")
+                if line == "START":
+                    started = True
+                elif line.startswith("END"):
+                    break
+                elif started and line:
+                    values.append(float(line.split(",")[1]))
+            if len(values) < 10:
+                raise RuntimeError("Too few pressure readings came back.")
+            self.events.put(("zero_done", (statistics.fmean(values), statistics.stdev(values))))
+        except Exception as exc:
+            self.events.put(("zero_error", str(exc)))
 
     # ---------- analysis ----------
 
@@ -598,14 +774,15 @@ class InjectionApp:
 
     def open_trace(self, path):
         try:
-            times, volts = ia.read_trace(path)
+            times, volts, pressure = ia.read_trace(path)
+            zero = ia.read_trace_zero(path)
         except (OSError, ValueError, KeyError) as exc:
             messagebox.showerror("Couldn't open the trace", str(exc))
             return
         channel = path.name.split("_")[0]
         if channel in CHANNELS and channel != self.channel_var.get():
             self.channel_var.set(channel)  # use that cell's calibration
-        self.trace = (times, volts, path)
+        self.trace = {"times": times, "volts": volts, "pressure": pressure, "zero_V": zero, "path": path}
         self.reanalyse_btn.config(state="normal")
         self.progress_var.set(f"Opened {path.name}")
         self.analyse()
@@ -619,13 +796,23 @@ class InjectionApp:
         if self.cal is None:
             messagebox.showerror("No calibration", self.cal_var.get())
             return
-        times, volts, path = self.trace
+        tr = self.trace
+        path = tr["path"]
         try:
-            res = ia.analyze(times, volts, self.cal, inputs["injected"], inputs["flow"],
-                             inputs["flow_unc"] / 100, inputs["baseline"])
+            res = ia.analyze(tr["times"], tr["volts"], self.cal, inputs["injected"], inputs["flow"],
+                             inputs["flow_unc"] / 100, inputs["baseline"],
+                             pressure_V=tr["pressure"], flow_cal=self.flow_cal, zero_V=tr["zero_V"],
+                             stock_fraction=inputs["stock_fraction"])
         except ValueError as exc:
             messagebox.showerror("Couldn't analyse the trace", str(exc))
             return
+        res["density"] = inputs["density"]
+        if tr["pressure"] is None and not inputs["flow"]:
+            res["warnings"].append("This trace has no pressure reading, so enter the flow by hand "
+                                   "to get the dye volume.")
+        elif tr["pressure"] is not None and self.flow_cal is None and not inputs["flow"]:
+            res["warnings"].append(f"No flow calibration ({self.flow_cal_var.get()}), so enter "
+                                   "the flow by hand to get the dye volume.")
         self.draw_result(res)
         self.show_numbers(res)
         try:
@@ -634,15 +821,24 @@ class InjectionApp:
             messagebox.showerror("Couldn't save the analysis", str(exc))
 
     def show_numbers(self, res):
-        big = ["No dye pulse found", "", ""]
+        big = ["No dye pulse found", "", "", ""]
         if res["detected"]:
-            big[0] = (f"Dye past cell: {res['dye_mL']:.4f} ± {2 * res['sd_dye_mL']:.4f} mL"
-                      if "dye_mL" in res else "Enter the flow to get the dye volume")
+            if "dye_mL" in res:
+                big[0] = f"Dye past cell: {res['dye_mL']:.4f} ± {2 * res['sd_dye_mL']:.4f} mL"
+                if res.get("density"):
+                    mg = res["dye_mL"] * res["density"] * 1000
+                    big[0] += f"  ({mg:.0f} ± {2 * res['sd_dye_mL'] * res['density'] * 1000:.0f} mg)"
+            else:
+                big[0] = "Needs a flow to get the dye volume"
             if "recovery" in res:
                 big[1] = f"Recovery: {res['recovery']:.0%} ± {2 * res['sd_recovery']:.0%}"
+            if "mean_flow_mL_min" in res:
+                big[2] = f"OA flow: {res['mean_flow_mL_min']:.0f} ± {2 * res['sd_mean_flow']:.0f} mL/min"
+            elif res["flow_source"] == "entered":
+                big[2] = f"OA flow: {res['flow_mL_min']:g} mL/min (entered)"
             if "implied_flow_mL_min" in res:
-                big[2] = (f"Implied flow: {res['implied_flow_mL_min']:.2f} "
-                          f"± {2 * res['sd_implied_flow']:.2f} mL/min")
+                big[3] = (f"Implied flow: {res['implied_flow_mL_min']:.0f} "
+                          f"± {2 * res['sd_implied_flow']:.0f} mL/min")
         for var, text in zip(self.big_vars, big):
             var.set(text)
         self.detail_var.set("\n".join(ia.summary_lines(res, warnings=False)))
@@ -667,8 +863,14 @@ class InjectionApp:
                 "trace": trace_path.name,
                 "channel": self.channel_var.get(),
                 "injected_mL": inputs["injected"] or "",
+                "stock": inputs["stock"],
+                "stock_fraction": f"{inputs['stock_fraction']:.4f}",
+                "flow_source": res["flow_source"] or "",
                 "flow_mL_min": inputs["flow"] or "",
                 "flow_unc_pct": inputs["flow_unc"],
+                "pressure_zero_V": "" if res["zero_V"] is None else f"{res['zero_V']:.5f}",
+                "mean_flow_mL_min": fmt("mean_flow_mL_min", ".3f"),
+                "sd_mean_flow": fmt("sd_mean_flow", ".3f"),
                 "baseline_s": inputs["baseline"],
                 "I0_V": fmt("I0_V"),
                 "sigma_base_A": fmt("sigma_base_A"),
@@ -679,12 +881,17 @@ class InjectionApp:
                 "sd_integral_s": fmt("sd_integral"),
                 "dye_mL": fmt("dye_mL"),
                 "sd_dye_mL": fmt("sd_dye_mL"),
+                "dye_density_g_mL": inputs["density"] or "",
+                "dye_mg": f"{res['dye_mL'] * inputs['density'] * 1000:.3f}"
+                          if "dye_mL" in res and inputs["density"] else "",
                 "recovery": fmt("recovery", ".4f"),
                 "sd_recovery": fmt("sd_recovery", ".4f"),
                 "implied_flow_mL_min": fmt("implied_flow_mL_min", ".4f"),
                 "sd_implied_flow": fmt("sd_implied_flow", ".4f"),
                 "above_range": fmt("above_range", ".3f"),
                 "calibration_files": "; ".join(self.display_path(p) for p in res["cal"].sources),
+                "flow_calibration_files": "; ".join(self.display_path(p) for p in res["flow_cal"].sources)
+                                          if "flow_cal" in res else "",
                 "warnings": " | ".join(res["warnings"]),
             })
 
@@ -701,6 +908,7 @@ class InjectionApp:
                 self.conn_status.set(f"Connected to {self.ser.port}")
                 self.connect_btn.config(text="Disconnect", state="normal")
                 self.record_btn.config(state="normal")
+                self.zero_btn.config(state="normal")
             elif kind == "connect_error":
                 self.conn_status.set("Not connected")
                 self.connect_btn.config(state="normal")
@@ -716,6 +924,17 @@ class InjectionApp:
                 self.progress_var.set("Recording failed")
                 self.end_recording()
                 messagebox.showerror("Recording failed", payload)
+            elif kind in ("zero_done", "zero_error"):
+                self.zeroing = False
+                self.end_recording()
+                if kind == "zero_error":
+                    self.progress_var.set("Zero failed")
+                    messagebox.showerror("Zero failed", payload)
+                else:
+                    mean, sd = payload
+                    self.zero_V, self.zero_time = mean, datetime.now()
+                    self.progress_var.set(f"Zeroed: {mean:.4f} V (noise {sd * 1000:.1f} mV)")
+                    self.show_zero()
 
         if self.record_start is not None:
             rec = self.recording
@@ -745,6 +964,6 @@ class InjectionApp:
 
 if __name__ == "__main__":
     root = tk.Tk()
-    root.geometry("1250x900")
+    root.geometry("1300x1000")
     InjectionApp(root)
     root.mainloop()

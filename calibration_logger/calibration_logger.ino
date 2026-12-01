@@ -3,13 +3,18 @@
 // Wiring: ADS1115 VDD=5V, GND, SDA=pin 20, SCL=pin 21, ADDR=GND (0x48)
 //         OPT101 #1 (OA)  OUT -> ADS1115 A0;  LED #1 (with resistor) on pin 8 -> GND
 //         OPT101 #2 (ICA) OUT -> ADS1115 A1;  LED #2 (with resistor) on pin 9 -> GND
+//         OA pressure sensor Vout -> ADS1115 A2 (for the injection test's flow)
 //
 // Serial protocol (115200 baud, newline-terminated):
 //   On boot             -> "READY"
 //   "PING"              -> "READY"
 //   "R <ch> <ms>"       -> "START", then "<t_us>,<volts>" per sample for <ms>
-//                          milliseconds on channel <ch> (0 = OA, 1 = ICA),
+//                          milliseconds on ADS1115 input <ch> (0 = OA cell,
+//                          1 = ICA cell, 2 = OA pressure, 3 = spare),
 //                          then "END <n_samples>"
+//   "M <ms> <ch> <ch>..."  -> up to 4 inputs at once, in the order listed: "START",
+//                          then "<t_us>,<volts>,<volts>..." per pass, then
+//                          "END <n_passes>" (e.g. "M 60000 0 2" = OA cell + OA pressure)
 //   "B <ms>"            -> both channels at once: "START", then
 //                          "<t_us>,<A0 volts>,<A1 volts>" per sample pair,
 //                          then "END <n_pairs>" (each channel at ~half the rate)
@@ -29,13 +34,16 @@
 #include <Wire.h>
 #include <Adafruit_ADS1X15.h>
 
-const uint8_t NUM_CHANNELS = 2;
-const uint8_t LED_PINS[NUM_CHANNELS] = {8, 9};
+const uint8_t NUM_CHANNELS = 4;  // ADS1115 inputs A0-A3
+const uint8_t NUM_LEDS = 2;
+const uint8_t LED_PINS[NUM_LEDS] = {8, 9};
 
-// ADS1115 input range per channel (0 = OA, 1 = ICA). Use the smallest range
-// that is still above that channel's clear-fluid reading, or it will clip.
-//   GAIN_ONE +/-4.096 V, GAIN_TWO +/-2.048 V, GAIN_FOUR +/-1.024 V, ...
-const adsGain_t GAINS[NUM_CHANNELS] = {GAIN_ONE, GAIN_ONE};
+// ADS1115 input range per input (0 = OA cell, 1 = ICA cell, 2 = OA pressure,
+// 3 = spare). Use the smallest range that is still above that input's highest
+// reading, or it will clip.
+//   GAIN_TWOTHIRDS +/-6.144 V, GAIN_ONE +/-4.096 V, GAIN_TWO +/-2.048 V, ...
+// The pressure sensor uses GAIN_TWOTHIRDS, as in flow_logger, where it was calibrated.
+const adsGain_t GAINS[NUM_CHANNELS] = {GAIN_ONE, GAIN_ONE, GAIN_TWOTHIRDS, GAIN_TWOTHIRDS};
 
 const unsigned long MAX_DURATION_MS = 300000;  // 5 min, long enough for an injection to wash out
 const unsigned long DIRECT_PERIOD_US = 4000;    // direct pin reads at 250 Hz
@@ -47,8 +55,8 @@ uint8_t cmdLen = 0;
 
 void setup() {
   Serial.begin(115200);
-  Serial.println("BOOT calibration_logger");
-  for (uint8_t i = 0; i < NUM_CHANNELS; i++) {
+  Serial.println("BOOT calibration_logger v2");  // bump when this sketch changes
+  for (uint8_t i = 0; i < NUM_LEDS; i++) {
     pinMode(LED_PINS[i], OUTPUT);
     digitalWrite(LED_PINS[i], HIGH);
   }
@@ -100,7 +108,7 @@ void handleCommand(const char *cmd) {
     return;
   }
 
-  if ((cmd[0] == 'R' || cmd[0] == 'B') && !adsOk) {
+  if ((cmd[0] == 'R' || cmd[0] == 'B' || cmd[0] == 'M') && !adsOk) {
     Serial.println("ERR ADS1115 not found - check wiring and ADDR pin, then reset the Arduino");
     return;
   }
@@ -121,8 +129,28 @@ void handleCommand(const char *cmd) {
     if (durationMs <= 0 || (unsigned long)durationMs > MAX_DURATION_MS) {
       Serial.println("ERR duration out of range");
     } else {
-      const uint8_t chans[NUM_CHANNELS] = {0, 1};
-      record(chans, NUM_CHANNELS, durationMs);
+      const uint8_t chans[2] = {0, 1};
+      record(chans, 2, durationMs);
+    }
+    return;
+  }
+
+  int c[NUM_CHANNELS];
+  int got = sscanf(cmd, "M %ld %d %d %d %d", &durationMs, &c[0], &c[1], &c[2], &c[3]);
+  if (got >= 2) {
+    uint8_t chans[NUM_CHANNELS];
+    uint8_t count = got - 1;
+    for (uint8_t i = 0; i < count; i++) {
+      if (c[i] < 0 || c[i] >= NUM_CHANNELS) {
+        Serial.println("ERR channel out of range");
+        return;
+      }
+      chans[i] = c[i];
+    }
+    if (durationMs <= 0 || (unsigned long)durationMs > MAX_DURATION_MS) {
+      Serial.println("ERR duration out of range");
+    } else {
+      record(chans, count, durationMs);
     }
     return;
   }
