@@ -71,7 +71,7 @@ RECORD_INPUTS = {
     "ads_A2_V": (2, "ADS A2"),
     "ads_A3_V": (3, "ADS A3"),
     "hall_pulses": (99, "Inlet Hall flow"),
-    "tank_temp_C": (98, "Tank temperature"),  # DS18B20 on pin 3, factory calibration
+    "tank_temp_C": (98, "Tank temperature"),  # DS18B20 on pin 39, factory calibration
 }
 # Each cell keeps the input it was on in the dilution series (the bright cell is still on A0),
 # so the calibration follows the input: a cell on ADS A1 uses the A1 dilution curve.
@@ -712,7 +712,7 @@ class InjectionApp:
     def draw_temperature(self, P, keys, t, vals, dur, spans, colour):
         if min(vals) < TEMP_NONE:
             for k in keys:
-                P[k].show(dur, empty_text="No DS18B20 answered (-127): check the 4.7 kΩ pull-up and pin 3")
+                P[k].show(dur, empty_text="No DS18B20 answered (-127): check the 4.7 kΩ pull-up and pin 39")
             return
         rate = sample_rate(t)
         sm = ia.moving_average(vals, max(1, round(TEMP_SMOOTH_S * rate)))

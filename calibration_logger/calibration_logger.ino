@@ -18,7 +18,7 @@
 //                          <ch> 0-3 = ADS1115 A0-A3; 10-25 = the Mega's own pin A0-A15
 //                          (analogRead, 0-5 V); 99 = Hall flow sensor pulses counted
 //                          since boot (pin 2); 98 = DS18B20 tank temperature in deg C
-//                          (pin 3, factory calibration, updated every 0.76 s; -127 means
+//                          (pin 39, factory calibration, updated every 0.76 s; -127 means
 //                          no sensor answered), e.g. "M 600000 0 1 2 3 99 98"
 //   "B <ms>"            -> both channels at once: "START", then
 //                          "<t_us>,<A0 volts>,<A1 volts>" per sample pair,
@@ -36,7 +36,7 @@
 //
 // Requires the "Adafruit ADS1X15" and "OneWire" (Paul Stoffregen) libraries.
 //
-// DS18B20 wiring: red -> 5V, black -> GND, yellow (data) -> pin 3, and a 4.7 kOhm
+// DS18B20 wiring: red -> 5V, black -> GND, yellow (data) -> pin 39, and a 4.7 kOhm
 // resistor between data and 5V.
 
 #include <Wire.h>
@@ -50,7 +50,7 @@ const uint8_t DIRECT_BASE = 10;   // "M" input numbers 10+ are the Mega's own an
 const uint8_t HALL_INPUT = 99;    // "M" input number for the Hall flow sensor's pulse count
 const uint8_t HALL_PIN = 2;       // Hall signal -> pin 2 (an interrupt pin)
 const uint8_t TEMP_INPUT = 98;    // "M" input number for the DS18B20 temperature (deg C)
-const uint8_t TEMP_PIN = 3;       // DS18B20 data -> pin 3, 4.7 kOhm pull-up to 5V
+const uint8_t TEMP_PIN = 39;      // DS18B20 data -> pin 39, 4.7 kOhm pull-up to 5V
 const unsigned long TEMP_CONVERT_MS = 760;  // 12-bit conversion takes up to 750 ms
 const float TEMP_NONE = -127.0;   // reported when no sensor answers
 OneWire oneWire(TEMP_PIN);
