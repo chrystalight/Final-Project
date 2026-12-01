@@ -72,7 +72,14 @@ RECORD_INPUTS = {
     "ads_A3_V": (3, "ADS A3"),
     "hall_pulses": (99, "Inlet Hall flow"),
 }
-OA_CAL, ICA_CAL = "A0", "A1"  # calibration of each cell (dilution series channel it was on)
+# Each cell keeps the input it was on in the dilution series (the bright cell is still on A0),
+# so the calibration follows the input: a cell on ADS A1 uses the A1 dilution curve.
+
+
+def cal_channel_for(source, fallback):
+    ch = source.split()[-1]
+    return ch if ch in ("A0", "A1") else fallback
+
 HALL_COL = "hall_pulses"
 DERIV_SMOOTH_S = 0.5    # running mean before differentiating
 DERIV_SPAN_S = 0.25     # derivative = slope over +/- this many seconds
@@ -809,7 +816,7 @@ class InjectionApp:
             self.analyse()
 
     def load_calibration(self):
-        channel = OA_CAL
+        channel = cal_channel_for(self.channel_var.get(), "A0")
         try:
             self.cal = ia.load_calibration(self.cal_paths, channel)
         except (OSError, ValueError, KeyError) as exc:
@@ -975,7 +982,7 @@ class InjectionApp:
             return
 
         self.recording = {"channel": self.channel_var.get(), "duration": duration,
-                          "cal_channel": OA_CAL,
+                          "cal_channel": cal_channel_for(self.channel_var.get(), "A0"),
                           "baseline": inputs["baseline"], "injected_text": self.injected_var.get().strip(),
                           "folder": Path(self.dir_var.get()), "pressure": pch, "zero_V": self.zero_V}
         for widget in (self.record_btn, self.connect_btn, self.open_btn, self.reanalyse_btn, self.zero_btn,
@@ -1345,7 +1352,7 @@ class InjectionApp:
         source = self.ica_var.get()
         if source == "none":
             return "ICA cell: not analysed (set ICA cell to analyse it)"
-        col, cal_channel = SOURCES[source][0], ICA_CAL
+        col, cal_channel = SOURCES[source][0], cal_channel_for(source, "A1")
         volts = (tr.get("inputs") or {}).get(col)
         if not volts:
             return f"ICA cell: {source} isn't in this trace"
