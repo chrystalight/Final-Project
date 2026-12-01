@@ -440,19 +440,33 @@ def read_trace_zero(path):
         return None
 
 
-def write_trace(path, times, volts, pressure=None, zero_V=None):
+def write_trace(path, times, volts, pressure=None, zero_V=None, extra=None):
     """Save a raw trace. The pump-off zero in use goes in the first row of pressure_zero_V,
-    so re-analysing the trace later uses the same zero."""
+    so re-analysing the trace later uses the same zero. extra: {column: values} for
+    every other input recorded at the same time."""
+    extra = extra or {}
     with open(path, "w", newline="") as f:
         writer = csv.writer(f)
-        if pressure is None:
-            writer.writerow(["time_s", "voltage_V"])
-            writer.writerows((f"{t:.6f}", f"{v:.5f}") for t, v in zip(times, volts))
-            return
-        writer.writerow(["time_s", "voltage_V", "pressure_V", "pressure_zero_V"])
-        for i, (t, v, p) in enumerate(zip(times, volts, pressure)):
-            zero = f"{zero_V:.5f}" if i == 0 and zero_V is not None else ""
-            writer.writerow([f"{t:.6f}", f"{v:.5f}", f"{p:.5f}", zero])
+        head = ["time_s", "voltage_V"]
+        if pressure is not None:
+            head += ["pressure_V", "pressure_zero_V"]
+        writer.writerow(head + list(extra))
+        for i, (t, v) in enumerate(zip(times, volts)):
+            row = [f"{t:.6f}", f"{v:.5f}"]
+            if pressure is not None:
+                row += [f"{pressure[i]:.5f}", f"{zero_V:.5f}" if i == 0 and zero_V is not None else ""]
+            row += [f"{vals[i]:.5f}" for vals in extra.values()]
+            writer.writerow(row)
+
+
+def read_trace_inputs(path):
+    """Every per-input column of a trace ending in _V (except voltage_V and the zero), by name."""
+    with open(path, newline="") as f:
+        rows = list(csv.DictReader(f))
+    if not rows:
+        return {}
+    cols = [c for c in rows[0] if c.endswith("_V") and c not in ("voltage_V", "pressure_zero_V")]
+    return {c: [float(r[c]) for r in rows] for c in cols}
 
 
 def write_processed(path, res):

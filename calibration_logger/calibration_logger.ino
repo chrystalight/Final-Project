@@ -12,9 +12,11 @@
 //                          milliseconds on ADS1115 input <ch> (0 = OA cell,
 //                          1 = ICA cell, 2 = OA pressure, 3 = spare),
 //                          then "END <n_samples>"
-//   "M <ms> <ch> <ch>..."  -> up to 4 inputs at once, in the order listed: "START",
+//   "M <ms> <ch> <ch>..."  -> up to 6 inputs at once, in the order listed: "START",
 //                          then "<t_us>,<volts>,<volts>..." per pass, then
-//                          "END <n_passes>" (e.g. "M 60000 0 2" = OA cell + OA pressure)
+//                          "END <n_passes>" (e.g. "M 60000 0 2" = OA cell + OA pressure).
+//                          <ch> 0-3 = ADS1115 A0-A3; 10-25 = the Mega's own pin A0-A15
+//                          (analogRead, 0-5 V), e.g. "M 60000 0 1 2 10 11"
 //   "B <ms>"            -> both channels at once: "START", then
 //                          "<t_us>,<A0 volts>,<A1 volts>" per sample pair,
 //                          then "END <n_pairs>" (each channel at ~half the rate)
@@ -36,6 +38,8 @@
 
 const uint8_t NUM_CHANNELS = 4;  // ADS1115 inputs A0-A3
 const uint8_t NUM_LEDS = 2;
+const uint8_t MAX_INPUTS = 6;     // most inputs one "M" command can record
+const uint8_t DIRECT_BASE = 10;   // "M" input numbers 10+ are the Mega's own analog pins
 const uint8_t LED_PINS[NUM_LEDS] = {8, 9};
 
 // ADS1115 input range per input (0 = OA cell, 1 = ICA cell, 2 = OA pressure,
@@ -55,7 +59,7 @@ uint8_t cmdLen = 0;
 
 void setup() {
   Serial.begin(115200);
-  Serial.println("BOOT calibration_logger v2");  // bump when this sketch changes
+  Serial.println("BOOT calibration_logger v3");  // bump when this sketch changes
   for (uint8_t i = 0; i < NUM_LEDS; i++) {
     pinMode(LED_PINS[i], OUTPUT);
     digitalWrite(LED_PINS[i], HIGH);
@@ -135,13 +139,15 @@ void handleCommand(const char *cmd) {
     return;
   }
 
-  int c[NUM_CHANNELS];
-  int got = sscanf(cmd, "M %ld %d %d %d %d", &durationMs, &c[0], &c[1], &c[2], &c[3]);
+  int c[MAX_INPUTS];
+  int got = sscanf(cmd, "M %ld %d %d %d %d %d %d", &durationMs, &c[0], &c[1], &c[2], &c[3], &c[4], &c[5]);
   if (got >= 2) {
-    uint8_t chans[NUM_CHANNELS];
+    uint8_t chans[MAX_INPUTS];
     uint8_t count = got - 1;
     for (uint8_t i = 0; i < count; i++) {
-      if (c[i] < 0 || c[i] >= NUM_CHANNELS) {
+      bool ads_in = c[i] >= 0 && c[i] < NUM_CHANNELS;
+      bool mega_in = c[i] >= DIRECT_BASE && c[i] < DIRECT_BASE + NUM_ANALOG_INPUTS;
+      if (!ads_in && !mega_in) {
         Serial.println("ERR channel out of range");
         return;
       }
@@ -184,19 +190,27 @@ void recordDirect(uint8_t pin, unsigned long durationMs) {
 // Reads each listed channel in turn (with its own gain) and prints one line per pass.
 void record(const uint8_t *chans, uint8_t count, unsigned long durationMs) {
   for (uint8_t i = 0; i < count; i++) {
-    ads.setGain(GAINS[chans[i]]);
-    ads.readADC_SingleEnded(chans[i]);  // discard first conversion after switching
+    if (chans[i] >= DIRECT_BASE) {
+      analogRead(A0 + chans[i] - DIRECT_BASE);  // discard first read after switching pins
+    } else {
+      ads.setGain(GAINS[chans[i]]);
+      ads.readADC_SingleEnded(chans[i]);  // discard first conversion after switching
+    }
   }
 
   Serial.println("START");
   unsigned long n = 0;
   unsigned long t0 = micros();
   unsigned long durationUs = durationMs * 1000UL;
-  float volts[NUM_CHANNELS];
+  float volts[MAX_INPUTS];
   while (micros() - t0 < durationUs) {
     for (uint8_t i = 0; i < count; i++) {
-      ads.setGain(GAINS[chans[i]]);
-      volts[i] = ads.computeVolts(ads.readADC_SingleEnded(chans[i]));  // before the gain changes again
+      if (chans[i] >= DIRECT_BASE) {
+        volts[i] = analogRead(A0 + chans[i] - DIRECT_BASE) * (5.0 / 1023.0);
+      } else {
+        ads.setGain(GAINS[chans[i]]);
+        volts[i] = ads.computeVolts(ads.readADC_SingleEnded(chans[i]));  // before the gain changes again
+      }
     }
     unsigned long t = micros() - t0;
     Serial.print(t);

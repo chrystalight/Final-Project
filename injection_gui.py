@@ -44,7 +44,7 @@ import serial
 import serial.tools.list_ports
 
 import injection_analysis as ia
-from calibration_gui import (BAUD, CHANNELS, PlotCanvas, draw_axes, filename_part,
+from calibration_gui import (BAUD, LivePlot, PlotCanvas, draw_axes, filename_part,
                              no_response_message, port_device, serial_port_choices)
 
 DATA_DIR = ia.HERE / "injection_data"
@@ -61,7 +61,25 @@ MAX_DURATION_S = 300    # the firmware's limit
 INJECT_DELAY_S = 0.5    # prompt a little after the baseline window ends
 RATE_ONE_HZ = 155.5     # sample rate the firmware achieves on one input, for sizing the live filters
 RATE_TWO_HZ = 80.3      # ... and on two inputs (optical + pressure)
-PRESSURE_CHANNELS = {"A2": 2, "A3": 3, "none": None}  # ADS1115 input of the OA pressure sensor
+PRESSURE_CHANNELS = {"A2": 2, "none": None}  # ADS1115 input of the OA pressure sensor
+# Every recording reads all of these at once (firmware "M" command; 10+ = Mega's own pins),
+# so whichever input the optical cell is really on, it's in the saved trace.
+# trace column -> (firmware input, label in the live view)
+RECORD_INPUTS = {
+    "ads_A0_V": (0, "ADS A0"),
+    "ads_A1_V": (1, "ADS A1"),
+    "pressure_V": (2, "ADS A2 pressure"),
+    "mega_A0_V": (10, "Mega A0"),
+    "mega_A1_V": (11, "Mega A1"),
+}
+# optical source -> (trace column, calibration channel)
+SOURCES = {
+    "ADS A0": ("ads_A0_V", "A0"),
+    "ADS A1": ("ads_A1_V", "A1"),
+    "Mega A0": ("mega_A0_V", "A0"),
+    "Mega A1": ("mega_A1_V", "A1"),
+}
+RATE_ALL_HZ = 53.0      # pass rate with all five inputs, for sizing the live filters
 ZERO_S = 5              # length of the pump-off zero reading
 STOCKS = {"straight dye": 1.0, "50% mix": 0.5, "33% mix": 1 / 3}  # what was injected
 
@@ -95,28 +113,43 @@ class TracePlot(PlotCanvas):
     """One processing stage against time. Shows any number of traces, shaded time spans
     (baseline, pulse), dashed reference lines and a filled area under part of a trace."""
 
-    def __init__(self, parent, ylabel, empty_text, min_span):
+    def __init__(self, parent, ylabel, empty_text, min_span, height=150):
         self.ylabel, self.empty_text, self.min_span = ylabel, empty_text, min_span
-        self.xmax, self.traces, self.spans, self.lines, self.fill = 10.0, [], [], [], None
-        super().__init__(parent, width=480, height=150)
+        self.xmin, self.xmax, self.traces, self.spans, self.lines, self.fill = 0.0, 10.0, [], [], [], None
+        self.xlabel = "Time (s)"
+        super().__init__(parent, width=420, height=height)
         self.note_var = tk.StringVar()
         ttk.Label(self, textvariable=self.note_var, foreground=NOTE).pack(anchor="w", padx=4)
 
-    def show(self, xmax, traces=(), spans=(), lines=(), fill=None, note="", empty_text=None):
-        """traces: [(ts, ys, colour)]; spans: [(t0, t1, colour, label)];
+    def show(self, xmax, traces=(), spans=(), lines=(), fill=None, note="", empty_text=None,
+             xmin=0.0, xlabel="Time (s)"):
+        """traces: [(ts, ys, colour)] drawn as a min/max band per pixel (raw data), or
+        [(ts, ys, colour, width)] drawn as a smooth line; spans: [(t0, t1, colour, label)];
         lines: [(y, colour, label)], drawn when inside the traces' range;
-        fill: (ts, ys, colour), filled down to zero; note: a line of text under the plot."""
-        self.xmax, self.traces, self.spans = max(xmax, 1e-6), list(traces), list(spans)
-        self.lines, self.fill = list(lines), fill
+        fill: (ts, ys, colour), filled down to zero; note: a line of text under the plot.
+        Only xmin..xmax is shown."""
+        self.xmin, self.xlabel = xmin, xlabel
+        self.xmax = max(xmax, xmin + 1e-6)
+        self.traces = [self._clip(tr) for tr in traces]
+        self.spans, self.lines = list(spans), list(lines)
+        self.fill = self._clip(fill) if fill else None
         self.note_var.set(note)
         if empty_text is not None:
             self.empty_text = empty_text
         self.draw()
 
+    def _clip(self, trace):
+        """The part of a trace inside xmin..xmax."""
+        ts, ys = trace[0], trace[1]
+        if not ts or (self.xmin <= min(ts[0], ts[-1]) and max(ts[0], ts[-1]) <= self.xmax):
+            return trace
+        keep = [i for i, t in enumerate(ts) if self.xmin <= t <= self.xmax]
+        return ([ts[i] for i in keep], [ys[i] for i in keep]) + tuple(trace[2:])
+
     def draw(self):
         if not self.ready():
             return
-        values = [y for _ts, ys, _c in self.traces for y in ys]
+        values = [y for tr in self.traces for y in tr[1]]
         if not values:
             self.message(self.empty_text)
             return
@@ -127,12 +160,15 @@ class TracePlot(PlotCanvas):
         pad = (hi - lo) * 0.08
         lo, hi = lo - pad, hi + pad
         c = self.canvas
-        xmap, ymap = draw_axes(c, 0, self.xmax, lo, hi, "Time (s)", self.ylabel,
+        xmap, ymap = draw_axes(c, self.xmin, self.xmax, lo, hi, self.xlabel, self.ylabel,
                                margins=(70, 12, 10, 36))
 
         under = []  # shading drawn beneath the grid and traces
         for t0, t1, colour, label in self.spans:
-            under.append(c.create_rectangle(xmap(t0), ymap(hi), xmap(min(t1, self.xmax)), ymap(lo),
+            t0, t1 = max(t0, self.xmin), min(t1, self.xmax)
+            if t1 <= t0:
+                continue
+            under.append(c.create_rectangle(xmap(t0), ymap(hi), xmap(t1), ymap(lo),
                                             fill=colour, outline=""))
             if label:
                 c.create_text(xmap(t0) + 3, ymap(hi) + 2, text=label, anchor="nw", fill="#777")
@@ -148,11 +184,18 @@ class TracePlot(PlotCanvas):
 
         for y, colour, label in self.lines:
             if lo <= y <= hi:
-                c.create_line(xmap(0), ymap(y), xmap(self.xmax), ymap(y), fill=colour, dash=(5, 3))
+                c.create_line(xmap(self.xmin), ymap(y), xmap(self.xmax), ymap(y), fill=colour, dash=(5, 3))
                 if label:
                     c.create_text(xmap(self.xmax) - 4, ymap(y) - 2, text=label, anchor="se", fill=colour)
-        for ts, ys, colour in self.traces:
+        for tr in self.traces:
+            ts, ys, colour = tr[:3]
             points = []
+            if len(tr) > 3:  # smooth line through the mean of each pixel column
+                for px, _ylo, _yhi, mean in pixel_columns(ts, ys, xmap):
+                    points += [px, ymap(mean)]
+                if len(points) >= 4:
+                    c.create_line(*points, fill=colour, width=tr[3])
+                continue
             for px, ylo, yhi, _mean in pixel_columns(ts, ys, xmap):
                 points += [px, ymap(ylo), px, ymap(yhi)]
             if len(points) >= 4:
@@ -217,6 +260,7 @@ class InjectionApp:
         self.recording = None        # settings of the recording in progress
         self.record_start = None
         self.live_times, self.live_volts, self.live_press = [], [], []
+        self.live_cols = {}          # every recorded input, by trace column
         self.live = None             # LiveProcessor during a recording
         self.plot_tick = 0
         self.cal_paths = ia.default_calibration_paths()
@@ -260,10 +304,10 @@ class InjectionApp:
         setup.columnconfigure(7, weight=1)
 
         ttk.Label(setup, text="Optical cell").grid(row=0, column=0, sticky="w", **pad)
-        self.channel_var = tk.StringVar(value="A0")
-        ttk.Combobox(setup, textvariable=self.channel_var, values=list(CHANNELS), width=5,
+        self.channel_var = tk.StringVar(value="ADS A0")
+        ttk.Combobox(setup, textvariable=self.channel_var, values=list(SOURCES), width=8,
                      state="readonly").grid(row=0, column=1, sticky="w", **pad)
-        self.channel_var.trace_add("write", lambda *_: self.load_calibration())
+        self.channel_var.trace_add("write", lambda *_: self.source_changed())
         self.cal_var = tk.StringVar()
         ttk.Label(setup, textvariable=self.cal_var, wraplength=700, justify="left",
                   foreground=NOTE).grid(row=0, column=2, columnspan=6, sticky="w", **pad)
@@ -331,8 +375,20 @@ class InjectionApp:
         self.progress_var = tk.StringVar()
         ttk.Label(controls, textvariable=self.progress_var, foreground=NOTE).pack(side="right", padx=4)
 
-        plots = ttk.Frame(self.root)
-        plots.grid(row=2, column=0, sticky="nsew")
+        self.tabs = ttk.Notebook(self.root)
+        self.tabs.grid(row=2, column=0, sticky="nsew", padx=4)
+        live_tab = ttk.Frame(self.tabs)
+        self.tabs.add(live_tab, text="  Live: every input  ")
+        self.live_plot = LivePlot(live_tab)
+        self.live_plot.TRACE = {"ADS A0": "#1f5fbf", "ADS A1": "#7a3db8", "ADS A2 pressure": "#1f8a9a",
+                                "Mega A0": "#2a7d4b", "Mega A1": "#b5651d"}
+        self.live_plot.xlabel = "Time (s)"
+        self.live_plot.pack(fill="both", expand=True, padx=3, pady=3)
+        plots = ttk.Frame(self.tabs)
+        self.tabs.add(plots, text="  Processing steps  ")
+        self.all_tab = ttk.Frame(self.tabs)
+        self.tabs.add(self.all_tab, text="  All plots (after the injection)  ")
+        self._build_all_plots(self.all_tab)
         for i in range(3):
             plots.columnconfigure(i % 2, weight=1)
             plots.rowconfigure(i, weight=1)
@@ -372,6 +428,155 @@ class InjectionApp:
         self.root.rowconfigure(2, weight=1)
         self.root.columnconfigure(0, weight=1)
 
+    def _build_all_plots(self, parent):
+        """A scrolling grid of every plot of the finished recording."""
+        canvas = tk.Canvas(parent, highlightthickness=0)
+        bar = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview)
+        inner = ttk.Frame(canvas)
+        window = canvas.create_window(0, 0, window=inner, anchor="nw")
+        canvas.configure(yscrollcommand=bar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        bar.pack(side="right", fill="y")
+        inner.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window, width=e.width))
+
+        def wheel(event):
+            if str(self.tabs.select()) == str(self.all_tab):
+                canvas.yview_scroll(int(-event.delta / 120) or (-1 if event.delta > 0 else 1), "units")
+        self.root.bind_all("<MouseWheel>", wheel)
+
+        self.all_specs = [  # key, title, y label, min span
+            ("optical", "Optical signal: raw (grey) and filtered", "Voltage (V)", 0.002),
+            ("transmission", "Transmission V / I₀", "Transmission (%)", 0.5),
+            ("absorbance", "Absorbance A = log₁₀(I₀ / V)", "Absorbance", 0.005),
+            ("percent", "Dye concentration (shaded = ∫c dt)", "% straight dye", 0.5),
+            ("zoom", "Dye pulse close-up", "% straight dye", 0.5),
+            ("cumdye", "Dye past the cell so far, ∫Q·c dt", "Dye (mL)", 0.001),
+            ("pressure", "OA pressure sensor: raw (grey) and 1 s mean", "Voltage (V)", 0.002),
+            ("flow", "OA flow Q from the pressure sensor", "Flow (mL/min)", 5.0),
+            ("flux", "Dye flow Q·c (shaded = dye volume)", "Dye flow (mL/min)", 0.01),
+            ("cumint", "∫c dt so far", "∫c dt (s)", 0.001),
+            ("calcurve", "Calibration curve, with this pulse's peak", "Absorbance", 0.005),
+            ("flowcal", "Flow calibration line, with this run", "Flow (mL/min)", 5.0),
+        ] + [(f"raw:{col}", f"Raw input: {label}", "Voltage (V)", 0.002)
+             for col, (_n, label) in RECORD_INPUTS.items()]
+        self.all_plots = {}
+        cols = 3
+        for c in range(cols):
+            inner.columnconfigure(c, weight=1, uniform="col")
+        for i, (key, title, ylabel, span) in enumerate(self.all_specs):
+            frame = ttk.LabelFrame(inner, text=title)
+            frame.grid(row=i // cols, column=i % cols, sticky="nsew", padx=4, pady=3)
+            plot = TracePlot(frame, ylabel, "Appears after a recording or Analyse saved trace", span, height=230)
+            plot.pack(fill="both", expand=True, padx=3, pady=3)
+            self.all_plots[key] = plot
+
+    def draw_all(self, res):
+        """Every plot of the finished recording, on the All plots tab."""
+        P = self.all_plots
+        t, cal = res["times"], res["cal"]
+        dur = t[-1]
+        det = res["detected"]
+        s, e = (res["start_index"], res["end_index"]) if det else (None, None)
+        spans = [(t[0], t[res["baseline_end"]], BASE_SHADE, "baseline")]
+        if det:
+            spans.append((t[s], t[e], PULSE_SHADE, "pulse"))
+        no_pulse = "No dye pulse found"
+
+        P["optical"].show(dur, [(t, res["volts"], "#c8c8c8"), (t, res["smooth_V"], FILTERED, 2)], spans,
+                          [(res["I0_V"], LIMIT, f"I₀ = {res['I0_V']:.4f} V")],
+                          note=f"{self.channel_var.get()}, {len(t)} samples at {res['rate_Hz']:.0f} Hz")
+        trans = [100 * v / res["I0_V"] for v in res["smooth_V"]]
+        P["transmission"].show(dur, [(t, trans, FILTERED, 2)], spans, [(100.0, NOTE, "100 %")],
+                               note=f"lowest {min(trans):.1f} %")
+        P["absorbance"].show(dur, [(t, res["A"], ABSORB, 2)], spans,
+                             [(0.0, NOTE, ""), (res["threshold_A"], "#a0521d", "detection threshold"),
+                              (cal.max_A, LIMIT, "top of calibration")],
+                             note=f"baseline noise σA = {res['sigma_base_A']:.5f}")
+        pct = [100 * c for c in res["fraction"]]
+        fill = (t[s:e + 1], pct[s:e + 1], PULSE_SHADE) if det else None
+        P["percent"].show(dur, [(t, pct, FRACTION, 2)], spans[:1], [(0.0, NOTE, "")], fill=fill,
+                          note=(f"peak {100 * res['peak_fraction']:.2f} % at {res['peak_time']:.1f} s"
+                                if det else no_pulse))
+        if det:
+            pad_s = max(2.0, 0.3 * (t[e] - t[s]))
+            P["zoom"].show(min(dur, t[e] + pad_s), [(t, pct, FRACTION, 2)], [], [(0.0, NOTE, "")],
+                           fill=fill, xmin=max(0.0, t[s] - pad_s),
+                           note=f"{t[s]:.1f}-{t[e]:.1f} s, lasted {t[e] - t[s]:.1f} s")
+        else:
+            P["zoom"].show(dur, empty_text=no_pulse)
+
+        def cumulative(values, scale=1.0):
+            out, total = [0.0], 0.0
+            for i in range(1, len(t)):
+                total += 0.5 * (values[i] + values[i - 1]) * (t[i] - t[i - 1]) * scale
+                out.append(total)
+            return out
+
+        inpulse = [c if det and s <= i <= e else 0.0 for i, c in enumerate(res["fraction"])]
+        P["cumint"].show(dur, [(t, cumulative(inpulse), FRACTION, 2)], spans,
+                         note=f"∫c dt = {res['integral']:.4f} s" if det else no_pulse)
+        flux = res.get("dye_flux")
+        if flux:
+            fl_in = [f if s <= i <= e else 0.0 for i, f in enumerate(flux)]
+            lines = [(res["dye_injected_mL"], LIMIT, f"injected {res['dye_injected_mL']:g} mL")] \
+                if res.get("dye_injected_mL") else []
+            P["cumdye"].show(dur, [(t, cumulative(fl_in), FLUX, 2)], spans, lines,
+                             note=f"total {res['dye_mL']:.4f} mL of straight dye")
+            perminute = [60 * f for f in flux]
+            P["flux"].show(dur, [(t, perminute, FLUX, 2)], spans[:1], [(0.0, NOTE, "")],
+                           fill=(t[s:e + 1], perminute[s:e + 1], PULSE_SHADE),
+                           note=f"area = {res['dye_mL']:.4f} mL")
+        else:
+            why = no_pulse if not det else "Needs a flow (pressure sensor or entered)"
+            P["cumdye"].show(dur, empty_text=why)
+            P["flux"].show(dur, empty_text=why)
+
+        if "flow_series" in res:
+            fc = res["flow_cal"]
+            P["pressure"].show(dur, [(t, res["pressure_V"], "#c8c8c8"), (t, res["pressure_smooth_V"], FLOW, 2)],
+                               spans, note=f"mean {statistics.fmean(res['pressure_V']):.4f} V")
+            raw_q = [fc.flow(v, res["zero_V"]) for v in res["pressure_V"]]
+            lines = [(0.0, NOTE, "")]
+            if res["flow_source"] == "entered":
+                lines.append((res["flow_mL_min"], LIMIT, f"entered {res['flow_mL_min']:g} (used)"))
+            P["flow"].show(dur, [(t, raw_q, "#c8c8c8"), (t, res["flow_series"], FLOW, 2)], spans, lines,
+                           note=(f"mean over the pulse {res['mean_flow_mL_min']:.1f} mL/min"
+                                 if "mean_flow_mL_min" in res
+                                 else f"mean {statistics.fmean(res['flow_series']):.1f} mL/min"))
+            vs = [fc.v_range[0] - 0.05, fc.v_range[1] + 0.05]
+            zero = fc.v0 if res["zero_V"] is None else res["zero_V"]
+            run_v = statistics.fmean(res["pressure_smooth_V"])
+            line_v = [vs[0] + (vs[1] - vs[0]) * k / 50 for k in range(51)]
+            run_q = fc.flow(run_v, zero)
+            P["flowcal"].show(vs[1], [(line_v, [fc.flow(v, zero) for v in line_v], FLOW, 2)],
+                              [(run_v - 0.004, run_v + 0.004, "#f3b6b0", "this run")],
+                              [(run_q, LIMIT, f"{run_q:.0f} mL/min")],
+                              xmin=vs[0], xlabel="Pressure sensor (V)",
+                              note=f"{fc.describe()};  red: this run, {run_v:.4f} V")
+        else:
+            for key in ("pressure", "flow", "flowcal"):
+                P[key].show(dur, empty_text="No pressure in this trace")
+
+        xs, As = cal.xs, cal.As
+        traces = [(xs, As, ABSORB, 2)]
+        lines = []
+        if det:
+            peak_A = res["A"][res["peak_index"]]
+            lines = [(peak_A, LIMIT, f"this pulse's peak A = {peak_A:.3f}")]
+        P["calcurve"].show(xs[-1], traces, [], lines, xmin=0.0, xlabel="Dye fraction",
+                           note=cal.describe())
+
+        inputs = self.trace.get("inputs") or {}
+        for col, (_n, label) in RECORD_INPUTS.items():
+            vals = inputs.get(col)
+            if vals and len(vals) == len(t):
+                P[f"raw:{col}"].show(dur, [(t, vals, "#555")], spans,
+                                     note=f"mean {statistics.fmean(vals):.4f} V, "
+                                          f"range {min(vals):.4f}-{max(vals):.4f} V")
+            else:
+                P[f"raw:{col}"].show(dur, empty_text=f"{label} wasn't recorded in this trace")
+
     def refresh_ports(self):
         labels, best = serial_port_choices()
         self.port_box["values"] = labels
@@ -395,6 +600,16 @@ class InjectionApp:
         for plot, text in zip(self.plots, texts):
             plot.show(duration, empty_text=text)
 
+    def draw_live_inputs(self):
+        """Every input, stacked, like the calibration GUI's monitor."""
+        n = len(self.live_times)
+        cols = {RECORD_INPUTS[c][1]: v[:n] for c, v in self.live_cols.items()}
+        n = min([n] + [len(v) for v in cols.values()])
+        cols = {k: v[:n] for k, v in cols.items()}
+        means = {k: statistics.fmean(v[-50:]) for k, v in cols.items() if v}
+        self.live_plot.duration = self.recording["duration"]
+        self.live_plot.set_data(self.live_times[:n], cols, means)
+
     def draw_live(self):
         """Plots 1-3 from the samples received so far."""
         n = len(self.live_volts)
@@ -407,16 +622,16 @@ class InjectionApp:
         raw_plot.show(dur, [(times, volts, RAW)], base)
         press = self.live_press[:n]
         if press and self.flow_cal:
-            smooth = ia.moving_average(press, max(1, round(ia.FLOW_SMOOTH_S * RATE_TWO_HZ)))
+            smooth = ia.moving_average(press, max(1, round(ia.FLOW_SMOOTH_S * RATE_ALL_HZ)))
             flows = [self.flow_cal.flow(v, self.zero_V) for v in smooth]
-            flow_plot.show(dur, [(times, flows, FLOW)], base, [(0.0, NOTE, "")],
+            flow_plot.show(dur, [(times, flows, FLOW, 2)], base, [(0.0, NOTE, "")],
                            note=f"now {statistics.fmean(flows[-80:]):.0f} mL/min, "
                                 f"pressure {statistics.fmean(press[-80:]):.4f} V")
         i0_line = [(live.i0, LIMIT, f"I₀ = {live.i0:.4f} V" + ("" if live.i0_final else " (so far)"))] \
             if live.i0 else []
-        filt_plot.show(dur, [(times, live.smooth, FILTERED)], base, i0_line)
+        filt_plot.show(dur, [(times, live.smooth, FILTERED, 2)], base, i0_line)
         if live.A:
-            abs_plot.show(dur, [(times[:len(live.A)], live.A, ABSORB)], base, [(0.0, NOTE, "")],
+            abs_plot.show(dur, [(times[:len(live.A)], live.A, ABSORB, 2)], base, [(0.0, NOTE, "")],
                           note="" if live.i0_final else "I₀ is provisional until the baseline ends")
 
     def draw_result(self, res):
@@ -441,23 +656,23 @@ class InjectionApp:
             if "mean_flow_mL_min" in res:
                 note += (f",  mean over the pulse {res['mean_flow_mL_min']:.1f} "
                          f"± {2 * res['sd_mean_flow']:.1f} mL/min")
-            flow_plot.show(dur, [(t, unsmoothed, "#d6d6d6"), (t, res["flow_series"], FLOW)], spans,
+            flow_plot.show(dur, [(t, unsmoothed, "#d6d6d6"), (t, res["flow_series"], FLOW, 2)], spans,
                            lines, note=note)
         elif res["flow_source"] == "entered":
-            flow_plot.show(dur, [(t, [res["flow_mL_min"]] * len(t), FLOW)], spans,
+            flow_plot.show(dur, [(t, [res["flow_mL_min"]] * len(t), FLOW, 2)], spans,
                            note="flow entered by hand (no pressure trace)")
         else:
             flow_plot.show(dur, empty_text="No pressure trace and no flow entered")
         if res.get("dye_flux"):
             flux = res["dye_flux"]
-            flux_plot.show(dur, [(t, flux, FLUX)], spans[:1], [(0.0, NOTE, "")],
+            flux_plot.show(dur, [(t, flux, FLUX, 2)], spans[:1], [(0.0, NOTE, "")],
                            fill=(t[s:e + 1], flux[s:e + 1], PULSE_SHADE),
                            note=f"∫Q·c dt = {res['dye_mL']:.4f} mL of straight dye")
         else:
             flux_plot.show(dur, empty_text="Needs a dye pulse and a flow")
-        filt_plot.show(dur, [(t, res["volts"], "#d6d6d6"), (t, res["smooth_V"], FILTERED)], spans,
+        filt_plot.show(dur, [(t, res["volts"], "#d6d6d6"), (t, res["smooth_V"], FILTERED, 2)], spans,
                        [(res["I0_V"], LIMIT, f"I₀ = {res['I0_V']:.4f} V")], note="grey: raw")
-        abs_plot.show(dur, [(t, res["A"], ABSORB)], spans,
+        abs_plot.show(dur, [(t, res["A"], ABSORB, 2)], spans,
                       [(0.0, NOTE, ""),
                        (res["threshold_A"], "#a0521d", f"detection threshold {res['threshold_A']:.4f}"),
                        (cal.max_A, LIMIT, f"top of calibration A = {cal.max_A:.3f}")],
@@ -467,14 +682,19 @@ class InjectionApp:
         if res["detected"]:
             fill = (t[s:e + 1], res["fraction"][s:e + 1], PULSE_SHADE)
             note = f"{pulse_note},  ∫c dt = {res['integral']:.4f} s,  peak {res['peak_fraction']:.4f}"
-        frac_plot.show(dur, [(t, res["fraction"], FRACTION)], spans[:1],
+        frac_plot.show(dur, [(t, res["fraction"], FRACTION, 2)], spans[:1],
                        [(cal.max_fraction, LIMIT, f"top of calibration {cal.max_fraction:.3f}")],
                        fill=fill, note=note)
 
     # ---------- calibration ----------
 
+    def source_changed(self):
+        self.load_calibration()
+        if self.trace and self.recording is None and self.record_start is None:
+            self.analyse()
+
     def load_calibration(self):
-        channel = self.channel_var.get()
+        channel = SOURCES[self.channel_var.get()][1]
         try:
             self.cal = ia.load_calibration(self.cal_paths, channel)
         except (OSError, ValueError, KeyError) as exc:
@@ -635,29 +855,36 @@ class InjectionApp:
             return
 
         self.recording = {"channel": self.channel_var.get(), "duration": duration,
+                          "cal_channel": SOURCES[self.channel_var.get()][1],
                           "baseline": inputs["baseline"], "injected_text": self.injected_var.get().strip(),
                           "folder": Path(self.dir_var.get()), "pressure": pch, "zero_V": self.zero_V}
         for widget in (self.record_btn, self.connect_btn, self.open_btn, self.reanalyse_btn, self.zero_btn):
             widget.config(state="disabled")
         for var in self.big_vars + [self.detail_var, self.warning_var]:
             var.set("")
-        self.live_times, self.live_volts, self.live_press = [], [], []
-        self.live = LiveProcessor(inputs["baseline"], RATE_ONE_HZ if pch is None else RATE_TWO_HZ)
+        self.live_cols = {col: [] for col in RECORD_INPUTS}
+        self.live_times = []
+        self.live_volts = self.live_cols[SOURCES[self.channel_var.get()][0]]
+        self.live_press = self.live_cols["pressure_V"] if pch is not None else []
+        self.live = LiveProcessor(inputs["baseline"], RATE_ALL_HZ)
         self.clear_plots(duration)
+        self.live_plot.reset(duration, [label for _n, label in RECORD_INPUTS.values()])
+        self.tabs.select(0)
         self.record_start = time.monotonic()
         threading.Thread(target=self._record_worker,
-                         args=(CHANNELS[self.recording["channel"]], pch, duration,
-                               self.live_times, self.live_volts, self.live_press), daemon=True).start()
+                         args=(duration, self.live_times, self.live_cols), daemon=True).start()
 
     def pressure_channel(self):
         """ADS1115 input of the pressure sensor, or None."""
         return PRESSURE_CHANNELS.get(self.pressure_var.get()) if hasattr(self, "pressure_var") else None
 
-    def _record_worker(self, channel, pch, duration, times, volts, press):
+    def _record_worker(self, duration, times, cols):
         try:
             self.ser.reset_input_buffer()
             ms = int(duration * 1000)
-            self.ser.write((f"R {channel} {ms}\n" if pch is None else f"M {ms} {channel} {pch}\n").encode())
+            inputs = " ".join(str(n) for n, _label in RECORD_INPUTS.values())
+            self.ser.write(f"M {ms} {inputs}\n".encode())
+            lists = list(cols.values())
             started, expected = False, None
             deadline = time.monotonic() + duration + 5
             while expected is None:
@@ -672,8 +899,8 @@ class InjectionApp:
                         reason += (" (the Arduino still has the old 60 s limit: upload "
                                    "calibration_logger.ino again)")
                     if "unknown command" in reason or "channel out of range" in reason:
-                        reason += (" (the Arduino has the old calibration_logger, which can't read "
-                                   "the pressure sensor: upload calibration_logger.ino again)")
+                        reason += (" (the Arduino has an old calibration_logger: upload "
+                                   "calibration_logger.ino again, it should say v3)")
                     raise RuntimeError(f"Arduino: {reason}")
                 if line == "START":
                     started = True
@@ -681,31 +908,36 @@ class InjectionApp:
                     expected = int(line.split()[1])
                 elif started:
                     parts = line.split(",")
-                    t_s, v_V = int(parts[0]) / 1e6, float(parts[1])
-                    if pch is not None:
-                        press.append(float(parts[2]))
-                    times.append(t_s)  # times before volts, so len(volts) never exceeds len(times)
-                    volts.append(v_V)
-            if len(volts) != expected:
-                raise RuntimeError(f"Received {len(volts)} of {expected} samples; the recording "
+                    if len(parts) != len(lists) + 1:
+                        continue  # a garbled line
+                    values = [float(x) for x in parts[1:]]
+                    times.append(int(parts[0]) / 1e6)  # times first, so no list is longer than times
+                    for lst, v in zip(lists, values):
+                        lst.append(v)
+            if len(times) < expected * 0.98:
+                raise RuntimeError(f"Received {len(times)} of {expected} samples; the recording "
                                    "was not saved. Try again.")
-            self.events.put(("recording_done", (times, volts, press if pch is not None else None)))
+            n = min(len(lst) for lst in lists)
+            self.events.put(("recording_done", (times[:n], {c: v[:n] for c, v in cols.items()})))
         except Exception as exc:
             self.events.put(("recording_error", str(exc)))
 
-    def finish_recording(self, times, volts, press):
+    def finish_recording(self, times, cols):
         rec = self.recording
         injected = filename_part(rec["injected_text"]) or "unknown"
         stamp = datetime.now()
         rec["folder"].mkdir(parents=True, exist_ok=True)
-        path = rec["folder"] / f"{rec['channel']}_inject_{injected}mLdye_{stamp:%Y%m%d-%H%M%S}.csv"
-        ia.write_trace(path, times, volts, press, rec["zero_V"])
-        self.trace = {"times": times, "volts": volts, "pressure": press, "zero_V": rec["zero_V"],
-                      "path": path}
+        path = rec["folder"] / f"{rec['cal_channel']}_inject_{injected}mLdye_{stamp:%Y%m%d-%H%M%S}.csv"
+        volts = cols[SOURCES[rec["channel"]][0]]
+        extra = {c: v for c, v in cols.items() if c != "pressure_V"}
+        ia.write_trace(path, times, volts, cols["pressure_V"], rec["zero_V"], extra)
+        self.trace = {"times": times, "volts": volts, "pressure": cols["pressure_V"],
+                      "zero_V": rec["zero_V"], "path": path, "inputs": dict(cols)}
         self.progress_var.set(f"Saved {path.name}")
+        self.recording = self.record_start = None  # so changing the source below re-analyses
         if self.channel_var.get() != rec["channel"]:
-            self.channel_var.set(rec["channel"])  # analyse with the recorded cell's calibration
-        if self.cal is not None:
+            self.channel_var.set(rec["channel"])
+        else:
             self.analyse()
 
     def end_recording(self):
@@ -776,16 +1008,22 @@ class InjectionApp:
         try:
             times, volts, pressure = ia.read_trace(path)
             zero = ia.read_trace_zero(path)
+            inputs = ia.read_trace_inputs(path)
         except (OSError, ValueError, KeyError) as exc:
             messagebox.showerror("Couldn't open the trace", str(exc))
             return
-        channel = path.name.split("_")[0]
-        if channel in CHANNELS and channel != self.channel_var.get():
-            self.channel_var.set(channel)  # use that cell's calibration
-        self.trace = {"times": times, "volts": volts, "pressure": pressure, "zero_V": zero, "path": path}
+        self.trace = {"times": times, "volts": volts, "pressure": pressure, "zero_V": zero, "path": path,
+                      "inputs": inputs}
         self.reanalyse_btn.config(state="normal")
         self.progress_var.set(f"Opened {path.name}")
-        self.analyse()
+        source = self.channel_var.get()
+        if SOURCES[source][0] not in inputs:  # older trace: one optical column, named by the file
+            prefix = path.name.split("_")[0]
+            source = f"ADS {prefix}" if f"ADS {prefix}" in SOURCES else source
+        if source != self.channel_var.get():
+            self.channel_var.set(source)  # re-analyses
+        else:
+            self.analyse()
 
     def analyse(self):
         if not self.trace:
@@ -798,8 +1036,9 @@ class InjectionApp:
             return
         tr = self.trace
         path = tr["path"]
+        volts = (tr.get("inputs") or {}).get(SOURCES[self.channel_var.get()][0], tr["volts"])
         try:
-            res = ia.analyze(tr["times"], tr["volts"], self.cal, inputs["injected"], inputs["flow"],
+            res = ia.analyze(tr["times"], volts, self.cal, inputs["injected"], inputs["flow"],
                              inputs["flow_unc"] / 100, inputs["baseline"],
                              pressure_V=tr["pressure"], flow_cal=self.flow_cal, zero_V=tr["zero_V"],
                              stock_fraction=inputs["stock_fraction"])
@@ -813,8 +1052,14 @@ class InjectionApp:
         elif tr["pressure"] is not None and self.flow_cal is None and not inputs["flow"]:
             res["warnings"].append(f"No flow calibration ({self.flow_cal_var.get()}), so enter "
                                    "the flow by hand to get the dye volume.")
+        if max(volts) < 0.05:
+            res["warnings"].append(f"{self.channel_var.get()} reads under 50 mV the whole time: the "
+                                   "cell is dark or not on this input. Check the other inputs on the "
+                                   "All plots tab and pick the live one as Optical cell.")
         self.draw_result(res)
+        self.draw_all(res)
         self.show_numbers(res)
+        self.tabs.select(2)
         try:
             self.save_analysis(res, path, inputs)
         except OSError as exc:
@@ -951,8 +1196,12 @@ class InjectionApp:
                 self.prompt.config(foreground=NOTE)
             self.progress_var.set(f"Recording... {elapsed:.0f} / {rec['duration']:g} s")
             self.plot_tick = (self.plot_tick + 1) % 3  # redraw every third poll, ~7 Hz
-            if self.plot_tick == 0 and self.live_volts:
-                self.draw_live()
+            if self.plot_tick == 0 and self.live_times:
+                tab = self.tabs.index(self.tabs.select())
+                if tab == 0:
+                    self.draw_live_inputs()
+                elif tab == 1 and self.live_volts:
+                    self.draw_live()
 
         self.root.after(50, self.poll_events)
 
@@ -964,6 +1213,6 @@ class InjectionApp:
 
 if __name__ == "__main__":
     root = tk.Tk()
-    root.geometry("1300x1000")
+    root.geometry("1400x1000")
     InjectionApp(root)
     root.mainloop()
