@@ -1,0 +1,340 @@
+<title>SimOne Fusion Pipeline</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;700;800&family=Red+Hat+Text:wght@400;500;600&family=Red+Hat+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a technical write-up for two engineers and their markers
+   IDEA the bench flow loop itself: every sensor shown where it sits on the tubing, then the signal path out of it
+   PICTURE a schematic of the SimOne loop with each sensor on its branch, colour-coded OA / ICA / shared
+   COLOUR white panels, oxford blue band, magenta for the OA branch, cobalt for the ICA, grey for shared parts
+   TYPE Red Hat Display + Red Hat Text, Red Hat Mono for equations
+   LAYOUT laptop: band with title + key figures, loop schematic full width, stage strip; phone: stacked, schematic scrolls sideways */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#070f26);--panel:light-dark(#f3f5fa,#0f1a3a);--ink:light-dark(#0e1530,#e8ecf7);--mute:light-dark(#4b5574,#a3adc8);--rule:light-dark(#d6dbe8,#26325a);--band:#0b1f4b;--oa:light-dark(#d10f58,#ff4d8d);--ica:light-dark(#2457d6,#6f9bff);--sh:light-dark(#5d6782,#9aa5c4);--water:light-dark(#dbe7f7,#15264f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Red Hat Text",system-ui,sans-serif;overflow-x:clip;margin:0}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.top{background:var(--band);color:#eef2ff;margin-top:calc(-1*env(safe-area-inset-top,0px));padding-top:calc(env(safe-area-inset-top,0px) + 2.6rem)}
+h1,h2,h3{font-family:"Red Hat Display",sans-serif;line-height:1.08;letter-spacing:-.02em;margin:0}
+h1{font-size:clamp(32px,4.6vw,50px);font-weight:800;max-width:18ch}
+h2{font-size:clamp(24px,2.6vw,32px);font-weight:700;margin-bottom:.5em;max-width:30ch}
+h3{font-size:19px;font-weight:700;margin:1.4em 0 .4em}
+.lede{font-size:18px;max-width:66ch;color:#cdd6f2;margin:.9em 0 0}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(11em,1fr));gap:12px;margin-top:28px}
+.kpi{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:12px 14px}
+.kpi b{display:block;font:700 clamp(24px,3vw,32px)/1.1 "Red Hat Display",sans-serif;white-space:nowrap}
+.kpi span{font-size:14px;color:#b9c3e3}
+.kpi.oa b{color:#ff6b9f}.kpi.ica b{color:#8fb1ff}
+.scroll{overflow-x:auto}
+.loop{min-width:780px}
+.loop svg{display:block;width:100%;height:auto}
+.loop text{font:500 14px "Red Hat Text",sans-serif;fill:var(--ink);paint-order:stroke;stroke:var(--bg);stroke-width:4px}
+.loop .lab{font-weight:700;font-family:"Red Hat Display",sans-serif;font-size:16px}
+.cap{color:var(--mute);font-size:14px;margin:.6em 0 0}
+.stages{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin-top:18px}
+@media(max-width:1000px){.stages{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:600px){.stages{grid-template-columns:1fr}}
+.st{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:12px 14px}
+.st b{font-family:"Red Hat Display",sans-serif;font-size:18px;display:block}
+.st small{color:var(--mute);font-size:13px;display:block;margin-bottom:6px}
+.st p{margin:0;font-size:14px;line-height:1.45}
+p,li{max-width:72ch}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px}
+@media(max-width:860px){.two{grid-template-columns:1fr}}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+th{font-weight:600;text-align:left;color:var(--mute);border-bottom:2px solid var(--rule);padding:8px 10px;vertical-align:bottom}
+td{border-bottom:1px solid var(--rule);padding:8px 10px;vertical-align:top}
+td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
+.oa{color:var(--oa)}.ica{color:var(--ica)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:1px}
+pre{font:14px/1.55 "Red Hat Mono",monospace;background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:14px 16px;margin:.8em 0}
+code{font:14px "Red Hat Mono",monospace}
+.note{border-left:3px solid var(--oa);padding:.2em 0 .2em 14px;margin:1em 0}
+.panel{background:var(--panel);border:1px solid var(--rule);border-radius:12px;padding:16px 18px}
+.sec{border-top:1px solid var(--rule)}
+.ok{color:light-dark(#1b7f3b,#5fd38a);font-weight:600}.bad{color:var(--oa);font-weight:600}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0}.stack td::before{content:attr(data-l);color:var(--mute);font-weight:600;flex:none}}
+</style>
+
+<header class="band top">
+  <div class="wrap">
+    <h1>SimOne sensor fusion pipeline</h1>
+    <p class="lede">Each branch's flow is measured two ways: a flow sensor, and the dye passing its optical cell. The inlet Hall sensor measures the total. Conservation of mass ties the three together, so one Kalman filter can fuse them, flag the sensor that disagrees, and keep going when one dies. The fused flows plus the two dye curves give the features the classifier uses.</p>
+    <div class="kpis">
+      <div class="kpi oa"><b>27 mL/min</b><span>OA flow from the pressure sensor, 12:28 run</span></div>
+      <div class="kpi ica"><b>29 ± 4.5 mL/min</b><span>ICA flow from the dye alone (all 0.5 mL went to the ICA, 12:28)</span></div>
+      <div class="kpi"><b>122 pulses/s</b><span>Inlet Hall rate in both runs; 0 within 5 s of the pump stopping</span></div>
+      <div class="kpi oa"><b>≈ 5%</b><span>Dye that reached the OA in the 12:30 "half and half" run</span></div>
+    </div>
+  </div>
+</header>
+
+<section class="band">
+  <div class="wrap">
+    <h2>Six sensors, placed so each branch is measured twice</h2>
+    <div class="scroll"><div class="loop">
+      <svg viewBox="0 0 980 380" role="img" aria-label="Schematic of the flow loop: tank with temperature sensor, pump, inlet Hall flow sensor, dye injection, split into OA and ICA branches each with a flow sensor and an optical cell, returning to the tank">
+        <defs>
+          <marker id="ar" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--sh)"/></marker>
+          <marker id="aro" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--oa)"/></marker>
+          <marker id="ari" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--ica)"/></marker>
+        </defs>
+        <!-- tubing -->
+        <g fill="none" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M100 262V182" stroke="var(--sh)"/>
+          <path d="M126 160H470" stroke="var(--sh)"/>
+          <path d="M470 160V80H940V330H190" stroke="var(--oa)"/>
+          <path d="M470 160V240H900V330" stroke="var(--ica)"/>
+        </g>
+        <g fill="none" stroke-width="2">
+          <path d="M150 160h14" stroke="var(--sh)" marker-end="url(#ar)"/>
+          <path d="M420 160h14" stroke="var(--sh)" marker-end="url(#ar)"/>
+          <path d="M880 80h14" stroke="var(--oa)" marker-end="url(#aro)"/>
+          <path d="M850 240h14" stroke="var(--ica)" marker-end="url(#ari)"/>
+          <path d="M320 330h-14" stroke="var(--oa)" marker-end="url(#aro)"/>
+        </g>
+        <!-- tank + temperature -->
+        <rect x="30" y="262" width="150" height="92" rx="6" fill="var(--panel)" stroke="var(--sh)" stroke-width="2"/>
+        <rect x="32" y="286" width="146" height="66" rx="4" fill="var(--water)"/>
+        <path d="M152 250V322" stroke="var(--ink)" stroke-width="3"/><circle cx="152" cy="326" r="6" fill="var(--oa)"/>
+        <text x="40" y="340">Tank</text>
+        <text x="196" y="300">Temperature (Mega pin)</text>
+        <!-- pump -->
+        <circle cx="100" cy="160" r="26" fill="var(--bg)" stroke="var(--sh)" stroke-width="3"/>
+        <path d="M88 148l26 12-26 12z" fill="var(--sh)"/>
+        <text x="74" y="118">Pump</text>
+        <!-- hall -->
+        <circle cx="220" cy="160" r="19" fill="var(--bg)" stroke="var(--ink)" stroke-width="2.5"/>
+        <g stroke="var(--ink)" stroke-width="2.5"><path d="M220 145v30M205 160h30M209 149l22 22M231 149l-22 22"/></g>
+        <text x="172" y="208">Hall · pin 2</text>
+        <!-- syringe -->
+        <rect x="316" y="62" width="30" height="58" rx="3" fill="var(--bg)" stroke="var(--ink)" stroke-width="2.5"/>
+        <rect x="318" y="88" width="26" height="30" fill="#1b3fb3" opacity=".8"/>
+        <path d="M331 120v34M322 52h18M331 52v10" stroke="var(--ink)" stroke-width="2.5"/>
+        <text x="356" y="92">Dye catheter</text>
+        <text x="356" y="112">0.5 mL straight</text>
+        <!-- OA branch sensors -->
+        <text class="lab oa" x="486" y="56" fill="var(--oa)">Ophthalmic artery (OA)</text>
+        <rect x="572" y="62" width="76" height="36" rx="6" fill="var(--bg)" stroke="var(--oa)" stroke-width="2.5"/>
+        <text x="590" y="86">ΔP</text>
+        <text x="552" y="126">Pressure · A2</text>
+        <rect x="742" y="58" width="46" height="44" rx="4" fill="var(--water)" stroke="var(--ink)" stroke-width="2"/>
+        <circle cx="730" cy="80" r="7" fill="#f5c400" stroke="var(--ink)" stroke-width="1.5"/>
+        <rect x="794" y="72" width="12" height="16" fill="var(--ink)"/>
+        <path d="M737 80h57" stroke="#f5c400" stroke-width="2" stroke-dasharray="4 3"/>
+        <text x="716" y="126">OPT101 cell · A1</text>
+        <!-- ICA branch sensors -->
+        <text class="lab ica" x="486" y="276" fill="var(--ica)">Internal carotid (ICA)</text>
+        <rect x="572" y="222" width="76" height="36" rx="6" fill="var(--bg)" stroke="var(--ica)" stroke-width="2.5"/>
+        <text x="590" y="246">Q</text>
+        <text x="562" y="210">Flow (new) · A3</text>
+        <rect x="742" y="218" width="46" height="44" rx="4" fill="var(--water)" stroke="var(--ink)" stroke-width="2"/>
+        <circle cx="730" cy="240" r="7" fill="#f5c400" stroke="var(--ink)" stroke-width="1.5"/>
+        <rect x="794" y="232" width="12" height="16" fill="var(--ink)"/>
+        <path d="M737 240h57" stroke="#f5c400" stroke-width="2" stroke-dasharray="4 3"/>
+        <text x="716" y="210">OPT101 cell · A0</text>
+        <text x="560" y="362" fill="var(--mute)">Both branches return to the tank</text>
+      </svg>
+    </div></div>
+    <p class="cap">Inputs as wired for the 1 Dec runs. Assumptions to check: the new ICA flow sensor is the same laminar ΔP type as the OA one, on ADS A3, and the temperature sensor is analog, on a Mega analog pin, which the v4 firmware already reads (input 10 + pin number). Tell me if either is different.</p>
+
+    <div class="stages">
+      <div class="st"><small>Arduino · L5</small><b>Acquire</b><p>One <code>M</code> command, every input in one timed pass, ≈ 38 Hz each</p></div>
+      <div class="st"><small>Per sensor · L4</small><b>Calibrate</b><p>Inverse transfer functions: volts to absorbance, concentration and mL/min, each with its S</p></div>
+      <div class="st"><small>Live and offline · L7</small><b>Condition</b><p>Median for spikes and bubbles, then Kalman (live) or a centred mean (offline)</p></div>
+      <div class="st"><small>Signal level · L9</small><b>Fuse flows</b><p>Three flow readings, one mass-balance constraint, one Kalman filter</p></div>
+      <div class="st"><small>Feature level · L9</small><b>Fuse dye</b><p>Fused flows × dye curves = where each injection went</p></div>
+      <div class="st"><small>Decision · L8</small><b>Classify</b><p>Rule baseline first, then KNN on the scaled features</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band sec">
+  <div class="wrap">
+    <h2>What each sensor gives us, from the preliminary data</h2>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Sensor</th><th>Input</th><th>Measures</th><th>Calibration</th><th>Noise we saw</th><th>Role in the fusion</th></tr></thead>
+      <tbody>
+        <tr><td data-l="Sensor"><span class="dot" style="background:var(--ica)"></span>ICA optical cell (OPT101)</td><td data-l="Input">ADS A0</td><td data-l="Measures">Dye concentration in the ICA</td><td data-l="Calibration">A0 dilution curve, piecewise linear to 53% dye; I0 = 3.2 V</td><td data-l="Noise" class="n">σ<sub>A</sub> 0.0007 clean, 0.0245 with a bubble</td><td data-l="Role">Dye arriving in the ICA</td></tr>
+        <tr><td data-l="Sensor"><span class="dot" style="background:var(--oa)"></span>OA optical cell (OPT101)</td><td data-l="Input">ADS A1</td><td data-l="Measures">Dye concentration in the OA</td><td data-l="Calibration">A1 dilution curve; I0 has dropped from 2.10 V to 0.79 V</td><td data-l="Noise" class="n">σ<sub>A</sub> 0.0003</td><td data-l="Role">Dye arriving in the OA</td></tr>
+        <tr><td data-l="Sensor"><span class="dot" style="background:var(--oa)"></span>OA pressure (laminar ΔP)</td><td data-l="Input">ADS A2</td><td data-l="Measures">OA flow</td><td data-l="Calibration">Q = 479·(V − V<sub>0</sub>), R² 0.966, S 16.2 mL/min, V<sub>0</sub> re-zeroed each session</td><td data-l="Noise" class="n">±35 mL/min pump ripple at 12–13 Hz</td><td data-l="Role">Q<sub>OA</sub> measurement</td></tr>
+        <tr><td data-l="Sensor"><span class="dot" style="background:var(--ica)"></span>ICA flow (new)</td><td data-l="Input">ADS A3</td><td data-l="Measures">ICA flow</td><td data-l="Calibration">To do: same 5-level timed collection as the OA</td><td data-l="Noise">Not measured yet</td><td data-l="Role">Q<sub>ICA</sub> measurement</td></tr>
+        <tr><td data-l="Sensor"><span class="dot" style="background:var(--sh)"></span>Inlet Hall flow</td><td data-l="Input">Pin 2 interrupt</td><td data-l="Measures">Total flow</td><td data-l="Calibration">To do: K-factor in pulses/mL. The 12:28 run suggests ≈ 130 pulses/mL</td><td data-l="Noise" class="n">±1 pulse in 122 per second (0.8%)</td><td data-l="Role">Q<sub>OA</sub> + Q<sub>ICA</sub>; pump on/off</td></tr>
+        <tr><td data-l="Sensor"><span class="dot" style="background:var(--sh)"></span>Tank temperature</td><td data-l="Input">Mega analog pin</td><td data-l="Measures">Water temperature</td><td data-l="Calibration">Two points against a reference thermometer</td><td data-l="Noise">Slow; heavy smoothing is fine</td><td data-l="Role">Viscosity correction for both ΔP flows; range check</td></tr>
+      </tbody>
+    </table></div>
+    <p class="note">The temperature sensor isn't padding. Both pressure sensors measure flow through a laminar restriction, ΔP = R·μ(T)·Q, and water's viscosity falls about 2.3% per °C near room temperature (1.002 mPa·s at 20 °C, 0.890 at 25 °C). A tank that warms 3 °C from the pump makes both flows read about 7% low. This is the course's two-input calibration, V = A(X) + f(T), with a physical model for f.</p>
+  </div>
+</section>
+
+<section class="band sec">
+  <div class="wrap two">
+    <div>
+      <h2>Acquire and calibrate: one timed pass, one inverse function per sensor</h2>
+      <h3>On the Arduino</h3>
+      <ul>
+        <li>Send <code>M &lt;ms&gt; 0 1 2 3 99 1n</code>: four ADS inputs, the Hall count and the temperature pin (10 + its Mega analog pin number, the 6-input maximum). Each line gets one timestamp, so the signals stay aligned for fusion.</li>
+        <li>ADS1115 at 250 SPS, multiplexed, works out to about 38 Hz per input. The temperature comes from the Mega's own ADC, so it costs no ADS time.</li>
+        <li><b>Anti-aliasing (L5):</b>
+          <ul>
+            <li>The 12–13 Hz pump ripple is below the 19 Hz Nyquist limit, so it can be filtered out digitally.</li>
+            <li>Mains hum on a floating input aliases to 16.5 Hz, and a digital filter can't remove an alias. Ground any unused input and keep the leads short.</li>
+          </ul>
+        </li>
+        <li>The Hall sensor counts on an interrupt. The laptop turns the counts into a rate, so no pulse is lost to timing jitter.</li>
+      </ul>
+      <h3>Calibration (L4)</h3>
+      <ul>
+        <li><b>Optical:</b>
+          <ul>
+            <li>Take A = log10(I0/V), with I0 from the first 5 s of every run. That self-zeroes LED and temperature drift.</li>
+            <li>Then c = F<sup>-1</sup>(A) from each cell's own dilution curve. The curve follows the input the cell is on (fixed in the GUI today).</li>
+          </ul>
+        </li>
+        <li><b>Flow sensors and Hall:</b> direct calibration by timed volume collection with the control box, 5 levels, ≥ 3 trials each, holding one trial per level out for validation. Report S, R² and adjusted R². Calibrate the Hall in the same runs: one session gives three calibrations.</li>
+        <li><b>Temperature at calibration:</b> log it, so the viscosity correction has a reference T<sub>cal</sub>. The 30 Nov flow calibration didn't log it, so assume room temperature, or re-check one level.</li>
+      </ul>
+    </div>
+    <div>
+      <h2>Condition: the same chain live and offline, with different lags</h2>
+      <div class="scroll"><table>
+        <thead><tr><th>Signal</th><th>Live (causal)</th><th>Offline (zero-phase)</th></tr></thead>
+        <tbody>
+          <tr><td>Optical V</td><td>Median 5 → simplified Kalman, R from baseline σ² (≈ 5 mV)²</td><td>Centred median 0.1 s → centred mean 0.25 s</td></tr>
+          <tr><td>Pressure V</td><td>Median 5 → mean over whole pump cycles (1 s ≈ 12 cycles) → flow Kalman</td><td>Centred 1 s mean</td></tr>
+          <tr><td>Hall</td><td>Pulses in a sliding 1 s window</td><td>Same, centred</td></tr>
+          <tr><td>Temperature</td><td>EMA, τ ≈ 10 s</td><td>Mean over the run</td></tr>
+          <tr><td>d/dt</td><td>0.5 s mean, then slope over ±0.25 s</td><td>Same, centred</td></tr>
+        </tbody>
+      </table></div>
+      <ul>
+        <li><b>Why the median goes first (L7):</b> bubbles and garbled serial lines are impulsive, and every linear filter after it assumes Gaussian noise.</li>
+        <li><b>Effect on the data:</b> pressure ripple drops from ±35 to ±1 mL/min, and optical noise from 4–6 mV to 1–3 mV.</li>
+        <li><b>Derivatives:</b> differencing amplifies noise by √2/dt, so always smooth first.</li>
+        <li><b>Filtering can't fix the 12:30 ICA wobble</b> (±200 mV at 0.3–1.3 Hz): it overlaps the dye pulse's own frequencies. Remove the bubble instead.</li>
+        <li><b>Demo toggle:</b> raw vs filtered shows exactly this chain. Live it lags by about 0.25–0.5 s; the after-injection plots use the zero-phase version.</li>
+      </ul>
+      <h3>Outlier and fault checks (L9, L10)</h3>
+      <ul>
+        <li><b>Modified Z-score</b> (median and MAD, 25-sample window) on each raw signal: replace samples with |Z| &gt; 3.5 before filtering.</li>
+        <li><b>Bubble flag:</b> baseline σ<sub>A</sub> above 0.002 before injection. That catches the 12:30 ICA cell, which was 35× noisier than a clean cell.</li>
+        <li><b>Range limits:</b>
+          <ul>
+            <li>I0 &gt; 0.5 V (cell lit).</li>
+            <li>Flow ≥ 0.</li>
+            <li>Tank 15–40 °C.</li>
+            <li>Hall rate &gt; 0 while the pump runs.</li>
+          </ul>
+        </li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="band sec">
+  <div class="wrap two">
+    <div>
+      <h2>Fuse flows: a Kalman filter on the mass balance</h2>
+      <p>This is redundant (competitive) fusion at the signal level. There are two unknowns and three readings, so one reading is spare. That spare reading gives a lower-noise estimate, fault detection, and a fallback when a sensor dies, which is exactly what happened when the ICA pressure sensor failed.</p>
+<pre>state     x = [Q_OA, Q_ICA]ᵀ          A = I   (random walk)
+                                     Q = diag(q, q), tuned
+readings  y = [ Q_OA from ΔP·μ(T)/μ(T_cal)
+                Q_ICA from flow·μ(T)/μ(T_cal)
+                Q_in  from Hall rate / K ]
+          C = [[1, 0],
+               [0, 1],
+               [1, 1]]               R = diag(σ_OA², σ_ICA², σ_Hall²)
+
+predict   x⁻ = x            P⁻ = P + Q
+update    K  = P⁻Cᵀ(CP⁻Cᵀ + R)⁻¹
+          x  = x⁻ + K(y − Cx⁻)     P = (I − KC)P⁻
+fault     νᵢ = yᵢ − (Cx⁻)ᵢ,  zᵢ = νᵢ / √Sᵢᵢ  → skip that row if |zᵢ| &gt; 3</pre>
+      <ul>
+        <li><b>R</b> comes from each conditioned signal's noise at steady flow (L7: measured, not tuned). <b>q</b> sets how quickly the filter follows a real flow change: tune it so the estimate reaches a new split within about 1 s.</li>
+        <li>If a sensor drops out, delete its row of C and the filter carries on. With the ICA sensor gone, Q<sub>ICA</sub> = Hall − Q<sub>OA</sub>.</li>
+        <li>In the steady state this reduces to inverse-variance weighting, Q̂ = Σ(Qᵢ/σᵢ²) / Σ(1/σᵢ²). The slide's version weights by σ, not σ²; the variance form is the minimum-variance one.</li>
+      </ul>
+    </div>
+    <div>
+      <h2>Fuse dye: fused flow × concentration = where the dose went</h2>
+      <p>This is cooperative fusion at the feature level. Neither sensor answers "how much dye went to the OA?" on its own: the cell gives concentration, the flow sensor gives volume per time, and the product gives dye volume.</p>
+<pre>V_b = (Q̂_b / 60) · ∫ c_b(t) dt      b ∈ {OA, ICA}
+f_b = V_b / V_injected
+check: f_OA + f_ICA ≈ 1  (mass balance)</pre>
+      <div class="panel">
+        <b>What the two runs already show</b>
+        <ul>
+          <li><span class="ica">12:28, all dye to the ICA:</span> ∫c dt = 1.04 ± 0.16 s, so Q<sub>ICA</sub> = 0.5 mL ÷ 1.04 s ≈ <b>29 ± 4.5 mL/min</b>. The dye method needs no flow calibration, so it's a co-reference check for the new ICA sensor.</li>
+          <li><span class="oa">12:30, catheter moved:</span>
+            <ul>
+              <li>OA flow fell from 27 to 19 mL/min while the Hall rate stayed at 122, so the ICA probably rose to ≈ 37 mL/min.</li>
+              <li>The OA cell saw ∫c dt = 0.070 s, so V<sub>OA</sub> ≈ 0.023 mL, <b>≈ 5%</b> of the dose (±55%, because the OA cell is dim).</li>
+              <li>The ICA side couldn't be checked: bubble.</li>
+            </ul>
+          </li>
+        </ul>
+      </div>
+      <h3>How temperature and the dye fold back in</h3>
+      <ul>
+        <li><b>Temperature</b> scales both ΔP flows before they reach the Kalman filter.</li>
+        <li><b>Dye-derived flows</b> (whenever a whole injection goes down one branch) are a slow, independent reading of that branch's flow. Use them to correct a flow sensor's bias, or as a fourth row of C for that window.</li>
+        <li><b>The mass-balance residual</b> f<sub>OA</sub> + f<sub>ICA</sub> − 1 is the quality flag for the whole run. Large means poor mixing, a bubble, or a cell drifting out of calibration.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="band sec">
+  <div class="wrap two">
+    <div>
+      <h2>Features and classification: rule first, then KNN</h2>
+      <p>Features per injection window. Each has a physical reason to separate the classes:</p>
+      <div class="scroll"><table>
+        <thead><tr><th>Feature</th><th>From</th><th>Why it separates classes</th></tr></thead>
+        <tbody>
+          <tr><td>f<sub>OA</sub>, f<sub>ICA</sub></td><td>Dye fusion</td><td>The answer itself: where the dose went</td></tr>
+          <tr><td>Split Q̂<sub>OA</sub>/(Q̂<sub>OA</sub>+Q̂<sub>ICA</sub>)</td><td>Flow Kalman</td><td>Catheter position changes the split (27 → 19 mL/min)</td></tr>
+          <tr><td>Peak A, time to peak, per cell</td><td>Optical</td><td>Dose and transit path</td></tr>
+          <tr><td>Arrival delay ICA − OA</td><td>Both cells</td><td>Path length and branch velocity</td></tr>
+          <tr><td>Max dA/dt (wash-in)</td><td>Derivative</td><td>How abrupt the bolus is at that cell</td></tr>
+          <tr><td>Total flow, tank T</td><td>Hall, temperature</td><td>Context; should not decide the class</td></tr>
+        </tbody>
+      </table></div>
+      <ul>
+        <li><b>Candidate classes:</b> "OA-dominant", "split" and "ICA-dominant" delivery, or catheter position.</li>
+        <li><b>Rule baseline first (L8):</b> thresholds on f<sub>OA</sub>. A single good feature often matches a forest; the occupancy example's light threshold scored 99%.</li>
+        <li><b>Then KNN:</b> K = 3, on features scaled to 0–1, evaluated leave-one-out, since there are only a handful of runs.</li>
+        <li><b>Optional decision fusion:</b> weighted Dempster–Shafer combining the flow-split evidence with the dye evidence, weighted by each one's error rate.</li>
+      </ul>
+    </div>
+    <div>
+      <h2>Where it runs, and the demo screen</h2>
+      <ul>
+        <li><b>Architecture:</b> hierarchical and centralized (L9).
+          <ul>
+            <li>The Mega is the edge node: timing, the Hall interrupt, the raw stream.</li>
+            <li>The laptop does calibration, conditioning, fusion and classification.</li>
+            <li>One fusion node is optimal at this size; bandwidth is about 38 lines/s.</li>
+          </ul>
+        </li>
+        <li><b>Live (Monitor and Record):</b> causal filters, the flow Kalman, fault flags.</li>
+        <li><b>Offline (after the injection):</b> zero-phase filters, dye fusion, features, the class.</li>
+      </ul>
+      <h3>Proposed demo screen</h3>
+      <ol>
+        <li><b>Both cells' absorbance</b> on one plot, OA magenta and ICA blue, with a raw/filtered toggle.</li>
+        <li><b>Fused flows</b> as a stacked area (OA over ICA), with the Hall total as a line on top. You can see the split change when the catheter moves.</li>
+        <li><b>A status row</b> of fault checks: cell lit, bubble, mass balance, sensor agreement (Kalman z).</li>
+        <li><b>After each injection:</b> a bar for f<sub>OA</sub> vs f<sub>ICA</sub> with uncertainty, plus the predicted class.</li>
+      </ol>
+      <h3>To do before it works end to end</h3>
+      <ul>
+        <li>Calibrate the new ICA flow sensor and the Hall sensor together, with timed collection, and log the tank T.</li>
+        <li>Take the bubble out of the ICA cell. Brighten or realign the OA cell (0.79 V now).</li>
+        <li>Record ≥ 5 injections per class for the classifier.</li>
+        <li>Code: the flow Kalman, the temperature input and fault flags in the GUI, and a demo tab with the screen above.</li>
+      </ul>
+    </div>
+  </div>
+</section>
