@@ -8,6 +8,8 @@
 // Serial protocol (115200 baud, newline-terminated):
 //   On boot             -> "READY"
 //   "PING"              -> "READY"
+//   "W"                 -> DS18B20 troubleshooting: the data pin's idle level, and every
+//                          pin a DS18B20 answers on (Serial Monitor, 115200, Newline)
 //   "R <ch> <ms>"       -> "START", then "<t_us>,<volts>" per sample for <ms>
 //                          milliseconds on ADS1115 input <ch> (0 = OA cell,
 //                          1 = ICA cell, 2 = OA pressure, 3 = spare),
@@ -115,6 +117,10 @@ void loop() {
 }
 
 void handleCommand(const char *cmd) {
+  if (strcmp(cmd, "W") == 0) {
+    scanTemp();
+    return;
+  }
   if (strcmp(cmd, "PING") == 0) {
     Serial.println("READY");
     return;
@@ -215,6 +221,45 @@ void startTemp() {
     oneWire.skip();
     oneWire.write(0x44);  // convert T
   }
+}
+
+// True if a real DS18B20 answers on this pin: presence pulse, a scratchpad with a good
+// CRC, and the config register's fixed bits (a floating pin reads all zeros, which fails).
+bool ds18b20On(OneWire &ow) {
+  if (!ow.reset()) return false;
+  ow.skip();
+  ow.write(0xBE);
+  uint8_t d[9];
+  for (uint8_t i = 0; i < 9; i++) d[i] = ow.read();
+  return OneWire::crc8(d, 8) == d[8] && (d[4] & 0x9F) == 0x1F;
+}
+
+void scanTemp() {
+  pinMode(TEMP_PIN, INPUT);
+  delay(5);
+  Serial.print("Pin ");
+  Serial.print(TEMP_PIN);
+  Serial.print(" idle level: ");
+  Serial.println(digitalRead(TEMP_PIN) ? "HIGH (pull-up is there)"
+                                       : "LOW (no pull-up, or data shorted to GND, or wires swapped)");
+  Serial.print("DS18B20 on pin ");
+  Serial.print(TEMP_PIN);
+  Serial.println(ds18b20On(oneWire) ? ": yes" : ": no");
+  Serial.print("DS18B20 answers on pins:");
+  bool any = false;
+  for (uint8_t pin = 3; pin <= 53; pin++) {
+    if (pin == 8 || pin == 9 || pin == 20 || pin == 21) continue;  // LEDs, I2C
+    OneWire ow(pin);
+    if (ds18b20On(ow)) {
+      Serial.print(' ');
+      Serial.print(pin);
+      any = true;
+    }
+    pinMode(pin, INPUT);
+  }
+  Serial.println(any ? "" : " none");
+  for (uint8_t i = 0; i < NUM_LEDS; i++) digitalWrite(LED_PINS[i], HIGH);
+  Serial.println("READY");
 }
 
 // Reads the finished conversion into tempC (TEMP_NONE if nothing answers; a reading
