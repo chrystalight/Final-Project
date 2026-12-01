@@ -353,7 +353,7 @@ class InjectionApp:
         setup.grid(row=0, column=1, sticky="nsew", **pad)
         setup.columnconfigure(7, weight=1)
 
-        ttk.Label(setup, text="Optical cell").grid(row=0, column=0, sticky="w", **pad)
+        ttk.Label(setup, text="OA cell").grid(row=0, column=0, sticky="w", **pad)
         self.channel_var = tk.StringVar(value="ADS A0")
         ttk.Combobox(setup, textvariable=self.channel_var, values=list(SOURCES), width=8,
                      state="readonly").grid(row=0, column=1, sticky="w", **pad)
@@ -397,6 +397,17 @@ class InjectionApp:
                               "Dye density (g/mL)", foreground=NOTE).grid(row=3, column=7, sticky="w")
         self.density_var = tk.StringVar(value="1.00")
         ttk.Entry(setup, textvariable=self.density_var, width=6).grid(row=3, column=8, sticky="w", **pad)
+
+        ttk.Label(setup, text="ICA cell").grid(row=5, column=0, sticky="w", **pad)
+        self.ica_var = tk.StringVar(value="ADS A1 (ICA)")
+        ttk.Combobox(setup, textvariable=self.ica_var, values=list(SOURCES) + ["none"], width=12,
+                     state="readonly").grid(row=5, column=1, columnspan=2, sticky="w", **pad)
+        ttk.Label(setup, text="ICA flow (mL/min)").grid(row=5, column=3, sticky="e", **pad)
+        self.ica_flow_var = tk.StringVar()
+        ttk.Entry(setup, textvariable=self.ica_flow_var, width=8).grid(row=5, column=4, sticky="w", **pad)
+        ttk.Label(setup, text="(no ICA pressure sensor: enter it to get the ICA dye volume, or leave "
+                              "blank for ∫c dt only)", foreground=NOTE).grid(row=5, column=5, columnspan=4,
+                                                                              sticky="w")
 
         ttk.Label(setup, text="Baseline (s)").grid(row=4, column=0, sticky="w", **pad)
         self.baseline_var = tk.StringVar(value="5")
@@ -468,12 +479,15 @@ class InjectionApp:
         self.big_vars = [tk.StringVar() for _ in range(4)]
         for i, var in enumerate(self.big_vars):
             ttk.Label(result, textvariable=var, font=big).grid(row=0, column=i, sticky="w", padx=10, pady=3)
+        self.ica_big_var = tk.StringVar()
+        ttk.Label(result, textvariable=self.ica_big_var, font=big, foreground="#7a3db8").grid(
+            row=1, column=0, columnspan=4, sticky="w", padx=10, pady=3)
         self.detail_var = tk.StringVar()
         ttk.Label(result, textvariable=self.detail_var, justify="left").grid(
-            row=1, column=0, columnspan=4, sticky="w", padx=10)
+            row=3, column=0, columnspan=4, sticky="w", padx=10)
         self.warning_var = tk.StringVar()
         ttk.Label(result, textvariable=self.warning_var, foreground="#b03a2e", justify="left",
-                  wraplength=1100).grid(row=2, column=0, columnspan=4, sticky="w", padx=10, pady=(0, 4))
+                  wraplength=1100).grid(row=4, column=0, columnspan=4, sticky="w", padx=10, pady=(0, 4))
 
         self.root.rowconfigure(2, weight=1)
         self.root.columnconfigure(0, weight=1)
@@ -506,6 +520,9 @@ class InjectionApp:
             ("flow", "OA flow Q from the pressure sensor", "Flow (mL/min)", 5.0),
             ("flux", "Dye flow Q·c (shaded = dye volume)", "Dye flow (mL/min)", 0.01),
             ("cumint", "∫c dt so far", "∫c dt (s)", 0.001),
+            ("ica_percent", "ICA cell: dye concentration (shaded = ∫c dt)", "% straight dye", 0.5),
+            ("ica_zoom", "ICA cell: dye pulse close-up", "% straight dye", 0.5),
+            ("ica_cum", "ICA cell: dye (or ∫c dt) so far", "", 0.001),
             ("calcurve", "Calibration curve, with this pulse's peak", "Absorbance", 0.005),
             ("flowcal", "Flow calibration line, with this run", "Flow (mL/min)", 5.0),
         ]
@@ -953,7 +970,7 @@ class InjectionApp:
                           "folder": Path(self.dir_var.get()), "pressure": pch, "zero_V": self.zero_V}
         for widget in (self.record_btn, self.connect_btn, self.open_btn, self.reanalyse_btn, self.zero_btn):
             widget.config(state="disabled")
-        for var in self.big_vars + [self.detail_var, self.warning_var]:
+        for var in self.big_vars + [self.detail_var, self.warning_var, self.ica_big_var]:
             var.set("")
         self.live_cols = {col: [] for col in RECORD_INPUTS}
         self.live_times = []
@@ -1149,14 +1166,97 @@ class InjectionApp:
             res["warnings"].append(f"{self.channel_var.get()} reads under 50 mV the whole time: the "
                                    "cell is dark or not on this input. Check the other inputs on the "
                                    "All plots tab and pick the live one as Optical cell.")
+        res_ica = self.analyse_ica(tr, inputs)
         self.draw_result(res)
         self.draw_all(res)
+        self.draw_ica(res_ica)
         self.show_numbers(res)
+        self.show_ica(res, res_ica)
         self.tabs.select(2)
         try:
             self.save_analysis(res, path, inputs)
+            if isinstance(res_ica, dict):
+                ica_inputs = dict(inputs, flow=res_ica["flow_mL_min"])
+                self.save_analysis(res_ica, path, ica_inputs, label=self.ica_var.get(), suffix="_ICA")
         except OSError as exc:
             messagebox.showerror("Couldn't save the analysis", str(exc))
+
+    def analyse_ica(self, tr, inputs):
+        """The ICA cell's analysis (dict), or a string saying why there isn't one."""
+        source = self.ica_var.get()
+        if source == "none":
+            return "ICA cell: not analysed (set ICA cell to analyse it)"
+        col, cal_channel = SOURCES[source]
+        volts = (tr.get("inputs") or {}).get(col)
+        if not volts:
+            return f"ICA cell: {source} isn't in this trace"
+        if max(volts) < 0.05:
+            return f"ICA cell: {source} reads under 50 mV the whole time (dark or not connected)"
+        try:
+            cal = ia.load_calibration(self.cal_paths, cal_channel)
+            text = self.ica_flow_var.get().strip()
+            flow = float(text) if text else None
+            if flow is not None and flow <= 0:
+                raise ValueError("ICA flow must be more than 0, or blank.")
+            res = ia.analyze(tr["times"], volts, cal, inputs["injected"], flow, inputs["flow_unc"] / 100,
+                             inputs["baseline"], stock_fraction=inputs["stock_fraction"])
+        except (OSError, ValueError, KeyError) as exc:
+            return f"ICA cell: couldn't analyse ({exc})"
+        res["density"] = inputs["density"]
+        return res
+
+    def draw_ica(self, res):
+        P = self.all_plots
+        if not isinstance(res, dict):
+            for key in ("ica_percent", "ica_zoom", "ica_cum"):
+                P[key].show(10, empty_text=res)
+            return
+        t = res["times"]
+        dur = t[-1]
+        spans = [(t[0], t[res["baseline_end"]], BASE_SHADE, "baseline")]
+        pct = [100 * c for c in res["fraction"]]
+        if not res["detected"]:
+            P["ica_percent"].show(dur, [(t, pct, ABSORB, 2)], spans, [(0.0, NOTE, "")], note="no dye pulse found")
+            P["ica_zoom"].show(dur, empty_text="No dye pulse found in the ICA cell")
+            P["ica_cum"].show(dur, empty_text="No dye pulse found in the ICA cell")
+            return
+        s, e = res["start_index"], res["end_index"]
+        spans.append((t[s], t[e], PULSE_SHADE, "pulse"))
+        fill = (t[s:e + 1], pct[s:e + 1], PULSE_SHADE)
+        P["ica_percent"].show(dur, [(t, pct, ABSORB, 2)], spans[:1], [(0.0, NOTE, "")], fill=fill,
+                              note=f"peak {100 * res['peak_fraction']:.2f} % at {res['peak_time']:.1f} s")
+        pad_s = max(2.0, 0.3 * (t[e] - t[s]))
+        P["ica_zoom"].show(min(dur, t[e] + pad_s), [(t, pct, ABSORB, 2)], [], [(0.0, NOTE, "")], fill=fill,
+                           xmin=max(0.0, t[s] - pad_s), note=f"{t[s]:.1f}-{t[e]:.1f} s")
+        flux = res.get("dye_flux")
+        vals = [(f if flux else c) if s <= i <= e else 0.0
+                for i, (f, c) in enumerate(zip(flux or res["fraction"], res["fraction"]))]
+        cum, total = [0.0], 0.0
+        for i in range(1, len(t)):
+            total += 0.5 * (vals[i] + vals[i - 1]) * (t[i] - t[i - 1])
+            cum.append(total)
+        P["ica_cum"].show(dur, [(t, cum, ABSORB, 2)], spans,
+                          note=(f"dye past the ICA cell {res['dye_mL']:.4f} mL" if flux
+                                else f"∫c dt = {res['integral']:.4f} s (enter the ICA flow for mL)"))
+
+    def show_ica(self, res, ica):
+        if not isinstance(ica, dict):
+            self.ica_big_var.set(ica)
+            return
+        if not ica["detected"]:
+            self.ica_big_var.set("ICA cell: no dye pulse found")
+            return
+        text = (f"ICA cell: peak {100 * ica['peak_fraction']:.2f} % dye,  "
+                f"∫c dt = {ica['integral']:.3f} ± {2 * ica['sd_integral']:.3f} s")
+        if "dye_mL" in ica:
+            text += f",  dye past it {ica['dye_mL']:.4f} ± {2 * ica['sd_dye_mL']:.4f} mL"
+            if "dye_mL" in res and res.get("dye_injected_mL"):
+                both = res["dye_mL"] + ica["dye_mL"]
+                text += f",  OA + ICA = {both:.4f} mL = {both / res['dye_injected_mL']:.0%} of injected"
+        self.ica_big_var.set(text)
+        if ica["warnings"]:
+            self.warning_var.set(self.warning_var.get() + "\n" +
+                                 "\n".join(f"⚠ ICA: {w}" for w in ica["warnings"]))
 
     def show_numbers(self, res):
         big = ["No dye pulse found", "", "", ""]
@@ -1182,9 +1282,9 @@ class InjectionApp:
         self.detail_var.set("\n".join(ia.summary_lines(res, warnings=False)))
         self.warning_var.set("\n".join(f"⚠ {w}" for w in res["warnings"]))
 
-    def save_analysis(self, res, trace_path, inputs):
+    def save_analysis(self, res, trace_path, inputs, label=None, suffix=""):
         stem = trace_path.stem.removesuffix("_processed")
-        ia.write_processed(trace_path.with_name(f"{stem}_processed.csv"), res)
+        ia.write_processed(trace_path.with_name(f"{stem}{suffix}_processed.csv"), res)
         log = trace_path.parent / LOG_NAME
         new_log = not log.exists()
         t = res["times"]
@@ -1199,7 +1299,7 @@ class InjectionApp:
             writer.writerow({
                 "analysed_at": datetime.now().isoformat(timespec="seconds"),
                 "trace": trace_path.name,
-                "channel": self.channel_var.get(),
+                "channel": label or self.channel_var.get(),
                 "injected_mL": inputs["injected"] or "",
                 "stock": inputs["stock"],
                 "stock_fraction": f"{inputs['stock_fraction']:.4f}",
