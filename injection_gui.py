@@ -432,7 +432,10 @@ class InjectionApp:
         self.open_btn = ttk.Button(controls, text="Analyse saved trace...", command=self.choose_trace)
         self.open_btn.pack(side="left", padx=4)
         self.reanalyse_btn = ttk.Button(controls, text="Re-analyse", command=self.analyse, state="disabled")
+        self.save_as_btn = ttk.Button(controls, text="Save trace as...", command=self.save_trace_as,
+                                      state="disabled")
         self.reanalyse_btn.pack(side="left", padx=4)
+        self.save_as_btn.pack(side="left", padx=4)
         self.prompt_var = tk.StringVar()
         self.prompt = ttk.Label(controls, textvariable=self.prompt_var, font=("TkDefaultFont", 16, "bold"))
         self.prompt.pack(side="left", padx=16)
@@ -927,10 +930,12 @@ class InjectionApp:
             ser = serial.Serial(port, BAUD, timeout=0.5)
             opened = time.monotonic()
             pinged = booted = False
+            self.firmware = None
             while time.monotonic() - opened < 8:
                 line = ser.readline().decode(errors="replace").strip()
                 if line.startswith("BOOT"):
                     booted = True
+                    self.firmware = line[5:]
                 if line == "READY":
                     self.events.put(("connected", ser))
                     return
@@ -1007,6 +1012,7 @@ class InjectionApp:
             inputs = " ".join(str(n) for n, _label in RECORD_INPUTS.values())
             self.ser.write(f"M {ms} {inputs}\n".encode())
             lists = list(cols.values())
+            bad = 0
             started, expected = False, None
             deadline = time.monotonic() + duration + 5
             while expected is None:
@@ -1031,6 +1037,10 @@ class InjectionApp:
                 elif started:
                     parts = line.split(",")
                     if len(parts) != len(lists) + 1:
+                        bad = bad + 1
+                        if bad >= 20:
+                            got, want = len(parts) - 1, len(lists)
+                            raise RuntimeError(f"The Arduino sent {got} values per line instead of {want}: it has old firmware. Upload calibration_logger/calibration_logger.ino from the latest pull (it starts with BOOT calibration_logger v4), then reconnect.")
                         continue  # a garbled line
                     values = [float(x) for x in parts[1:]]
                     times.append(int(parts[0]) / 1e6)  # times first, so no list is longer than times
@@ -1048,19 +1058,58 @@ class InjectionApp:
         rec = self.recording
         injected = filename_part(rec["injected_text"]) or "unknown"
         stamp = datetime.now()
-        rec["folder"].mkdir(parents=True, exist_ok=True)
-        path = rec["folder"] / f"{rec['cal_channel']}_inject_{injected}mLdye_{stamp:%Y%m%d-%H%M%S}.csv"
+        name = f"{rec['cal_channel']}_inject_{injected}mLdye_{stamp:%Y%m%d-%H%M%S}.csv"
         volts = cols[SOURCES[rec["channel"]][0]]
         press = cols[f"ads_A{rec['pressure']}_V"] if rec["pressure"] is not None else None
-        ia.write_trace(path, times, volts, press, rec["zero_V"], cols)
+        # Keep the data in memory first, so a failed save never loses it.
         self.trace = {"times": times, "volts": volts, "pressure": press,
-                      "zero_V": rec["zero_V"], "path": path, "inputs": dict(cols)}
-        self.progress_var.set(f"Saved {path.name}")
+                      "zero_V": rec["zero_V"], "path": rec["folder"] / name, "inputs": dict(cols)}
+        self.save_as_btn.config(state="normal")
+        path = self.write_trace_somewhere(rec["folder"], name)
+        self.trace["path"] = path
+        self.progress_var.set(f"Saved {path}")
         self.recording = self.record_start = None  # so changing the source below re-analyses
         if self.channel_var.get() != rec["channel"]:
             self.channel_var.set(rec["channel"])
         else:
             self.analyse()
+
+    def write_trace_somewhere(self, folder, name):
+        """Save self.trace to folder/name; if that fails (a locked or read-only folder), to a
+        backup folder in the home directory, then the temp folder. Returns the path used."""
+        import tempfile
+        tr = self.trace
+        tried = []
+        for f in (Path(folder), Path.home() / "injection_backup", Path(tempfile.gettempdir()) / "injection_backup"):
+            try:
+                f.mkdir(parents=True, exist_ok=True)
+                path = f / name
+                ia.write_trace(path, tr["times"], tr["volts"], tr["pressure"], tr["zero_V"], tr["inputs"])
+            except OSError as exc:
+                tried.append(f"{f}: {exc}")
+                continue
+            if tried:
+                messagebox.showwarning("Saved somewhere else", "Couldn't save to\n" + "\n".join(tried)
+                                       + f"\n\nThe recording was saved to:\n{path}")
+            return path
+        raise OSError("Couldn't save the recording anywhere:\n" + "\n".join(tried)
+                      + "\n\nIt's still in memory: don't close the GUI. Use 'Save trace as...'.")
+
+    def save_trace_as(self):
+        if not self.trace:
+            return
+        path = filedialog.asksaveasfilename(title="Save the recording as", defaultextension=".csv",
+                                            initialfile=Path(self.trace["path"]).name,
+                                            filetypes=[("CSV", "*.csv")])
+        if not path:
+            return
+        try:
+            path = self.write_trace_somewhere(Path(path).parent, Path(path).name)
+        except OSError as exc:
+            messagebox.showerror("Save failed", str(exc))
+            return
+        self.trace["path"] = path
+        self.progress_var.set(f"Saved {path}")
 
     def end_recording(self):
         self.recording = None
@@ -1096,6 +1145,7 @@ class InjectionApp:
         inputs = " ".join(str(n) for n, _label in RECORD_INPUTS.values())
         cols = list(RECORD_INPUTS)
         base = 0.0
+        bad = 0
         try:
             self.ser.reset_input_buffer()
             while not stop.is_set():
@@ -1117,6 +1167,10 @@ class InjectionApp:
                         break
                     parts = line.split(",")
                     if len(parts) != len(cols) + 1:
+                        bad = bad + 1
+                        if bad >= 20:
+                            got, want = len(parts) - 1, len(cols)
+                            raise RuntimeError(f"The Arduino sent {got} values per line instead of {want}: it has old firmware. Upload calibration_logger/calibration_logger.ino from the latest pull (it starts with BOOT calibration_logger v4), then reconnect.")
                         continue
                     try:
                         t = base + int(parts[0]) / 1e6
@@ -1389,7 +1443,11 @@ class InjectionApp:
 
     def save_analysis(self, res, trace_path, inputs, label=None, suffix=""):
         stem = trace_path.stem.removesuffix("_processed")
-        ia.write_processed(trace_path.with_name(f"{stem}{suffix}_processed.csv"), res)
+        try:
+            ia.write_processed(trace_path.with_name(f"{stem}{suffix}_processed.csv"), res)
+        except PermissionError:  # open in Excel: save beside it under a new name
+            ia.write_processed(trace_path.with_name(
+                f"{stem}{suffix}_processed_{datetime.now():%H%M%S}.csv"), res)
         log = trace_path.parent / LOG_NAME
         new_log = not log.exists()
         t = res["times"]
@@ -1397,6 +1455,11 @@ class InjectionApp:
         def fmt(key, spec=".6f"):
             return format(res[key], spec) if key in res else ""
 
+        try:
+            open(log, "a").close()
+        except PermissionError:  # open in Excel: use a separate log for now
+            log = log.with_name(f"{log.stem}_{datetime.now():%Y%m%d-%H%M%S}.csv")
+            new_log = True
         with open(log, "a", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=LOG_FIELDS)
             if new_log:
@@ -1448,7 +1511,10 @@ class InjectionApp:
                 break
             if kind == "connected":
                 self.ser = payload
-                self.conn_status.set(f"Connected to {self.ser.port}")
+                fw = getattr(self, "firmware", None) or "firmware version unknown (no reset on connect)"
+                if fw.startswith("calibration_logger") and not fw.endswith("v4"):
+                    fw += "  ⚠ OLD: upload calibration_logger.ino (v4)"
+                self.conn_status.set(f"Connected to {self.ser.port}: {fw}")
                 self.connect_btn.config(text="Disconnect", state="normal")
                 self.record_btn.config(state="normal")
                 self.zero_btn.config(state="normal")
