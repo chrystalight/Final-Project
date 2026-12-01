@@ -107,6 +107,8 @@ def derivative(ts, ys):
 SOURCES = {f"ADS A{i}": (f"ads_A{i}_V", None) for i in range(4)}
 RATE_ALL_HZ = 53.0      # pass rate with all five inputs, for sizing the live filters
 ZERO_S = 5              # length of the pump-off zero reading
+MONITOR_WINDOW_S = 10.0  # seconds of history the monitor shows
+MONITOR_CHUNK_MS = 1000  # the monitor asks the Arduino for back-to-back chunks this long
 STOCKS = {"straight dye": 1.0, "50% mix": 0.5, "33% mix": 1 / 3}  # what was injected
 
 RAW = "#7a7a7a"
@@ -233,11 +235,12 @@ class InputsPlot(LivePlot):
     UNITS = {RECORD_INPUTS[HALL_COL][1]: "pulses/s"}
 
     def draw_panel(self, ch, times, volts, margins, last):
+        before = set(self.canvas.find_all())
         super().draw_panel(ch, times, volts, margins, last)
         unit = self.UNITS.get(ch)
         if unit:
             c = self.canvas
-            for item in c.find_all():
+            for item in set(c.find_all()) - before:  # only this panel's items
                 if c.type(item) == "text":
                     text = c.itemcget(item, "text")
                     if text == f"{ch} voltage (V)":
@@ -421,6 +424,11 @@ class InjectionApp:
         controls.grid(row=1, column=0, sticky="ew", padx=6)
         self.record_btn = ttk.Button(controls, text="Record", command=self.start_recording, state="disabled")
         self.record_btn.pack(side="left", padx=4, pady=2)
+        self.monitor_btn = ttk.Button(controls, text="Monitor", command=self.toggle_monitor, state="disabled")
+        self.monitor_btn.pack(side="left", padx=4, pady=2)
+        self.monitor_stop = None     # threading.Event while the monitor runs
+        self.mon_lock = threading.Lock()
+        self.mon_times, self.mon_cols = [], {}
         self.open_btn = ttk.Button(controls, text="Analyse saved trace...", command=self.choose_trace)
         self.open_btn.pack(side="left", padx=4)
         self.reanalyse_btn = ttk.Button(controls, text="Re-analyse", command=self.analyse, state="disabled")
@@ -898,9 +906,12 @@ class InjectionApp:
             self.ser.close()
             self.ser = None
             self.conn_status.set("Not connected")
+            if self.monitor_stop:
+                self.monitor_stop.set()
             self.connect_btn.config(text="Connect")
             self.record_btn.config(state="disabled")
             self.zero_btn.config(state="disabled")
+            self.monitor_btn.config(state="disabled")
             return
         port = port_device(self.port_var.get())
         if not port:
@@ -962,7 +973,8 @@ class InjectionApp:
                           "cal_channel": OA_CAL,
                           "baseline": inputs["baseline"], "injected_text": self.injected_var.get().strip(),
                           "folder": Path(self.dir_var.get()), "pressure": pch, "zero_V": self.zero_V}
-        for widget in (self.record_btn, self.connect_btn, self.open_btn, self.reanalyse_btn, self.zero_btn):
+        for widget in (self.record_btn, self.connect_btn, self.open_btn, self.reanalyse_btn, self.zero_btn,
+                       self.monitor_btn):
             widget.config(state="disabled")
         for var in self.big_vars + [self.detail_var, self.warning_var, self.ica_big_var]:
             var.set("")
@@ -972,6 +984,7 @@ class InjectionApp:
         self.live_press = self.live_cols[self.pressure_col()] if pch is not None else []
         self.live = LiveProcessor(inputs["baseline"], RATE_ALL_HZ)
         self.clear_plots(duration)
+        self.live_plot.xlabel = "Time (s)"
         self.live_plot.reset(duration, [label for _n, label in RECORD_INPUTS.values()])
         self.tabs.select(0)
         self.record_start = time.monotonic()
@@ -1056,9 +1069,98 @@ class InjectionApp:
         self.prompt_var.set("")
         self.record_btn.config(state="normal" if self.ser else "disabled")
         self.zero_btn.config(state="normal" if self.ser else "disabled")
+        self.monitor_btn.config(state="normal" if self.ser else "disabled")
         self.connect_btn.config(state="normal")
         self.open_btn.config(state="normal")
         self.reanalyse_btn.config(state="normal" if self.trace else "disabled")
+
+    # ---------- monitor ----------
+
+    def toggle_monitor(self):
+        if self.monitor_stop:
+            self.monitor_stop.set()
+            self.monitor_btn.config(state="disabled", text="Stopping...")
+            return
+        self.monitor_stop = threading.Event()
+        with self.mon_lock:
+            self.mon_times, self.mon_cols = [], {col: [] for col in RECORD_INPUTS}
+        for widget in (self.record_btn, self.zero_btn, self.connect_btn):
+            widget.config(state="disabled")
+        self.monitor_btn.config(text="Stop monitor")
+        self.live_plot.reset(MONITOR_WINDOW_S, [label for _n, label in RECORD_INPUTS.values()])
+        self.tabs.select(0)
+        self.progress_var.set("Monitoring (nothing is saved)")
+        threading.Thread(target=self._monitor_worker, args=(self.monitor_stop,), daemon=True).start()
+
+    def _monitor_worker(self, stop):
+        inputs = " ".join(str(n) for n, _label in RECORD_INPUTS.values())
+        cols = list(RECORD_INPUTS)
+        base = 0.0
+        try:
+            self.ser.reset_input_buffer()
+            while not stop.is_set():
+                self.ser.write(f"M {MONITOR_CHUNK_MS} {inputs}\n".encode())
+                last = base
+                deadline = time.monotonic() + MONITOR_CHUNK_MS / 1000 + 5
+                while True:
+                    if time.monotonic() > deadline:
+                        raise TimeoutError("The Arduino stopped responding during monitoring.")
+                    line = self.ser.readline().decode(errors="replace").strip()
+                    if not line or line == "START":
+                        continue
+                    if line.startswith("ERR"):
+                        reason = line[4:]
+                        if "unknown command" in reason or "out of range" in reason:
+                            reason += " (upload calibration_logger.ino again, it should say v4)"
+                        raise RuntimeError(f"Arduino: {reason}")
+                    if line.startswith("END"):
+                        break
+                    parts = line.split(",")
+                    if len(parts) != len(cols) + 1:
+                        continue
+                    try:
+                        t = base + int(parts[0]) / 1e6
+                        values = [float(x) for x in parts[1:]]
+                    except ValueError:
+                        continue
+                    last = t
+                    with self.mon_lock:
+                        self.mon_times.append(t)
+                        for col, v in zip(cols, values):
+                            self.mon_cols[col].append(v)
+                base = last + 1 / RATE_ALL_HZ
+                with self.mon_lock:  # keep a little more than the window
+                    cut = 0
+                    while cut < len(self.mon_times) and self.mon_times[cut] < base - MONITOR_WINDOW_S - 2:
+                        cut += 1
+                    if cut:
+                        del self.mon_times[:cut]
+                        for lst in self.mon_cols.values():
+                            del lst[:cut]
+            self.events.put(("monitor_stopped", None))
+        except Exception as exc:
+            self.events.put(("monitor_stopped", str(exc)))
+
+    def draw_monitor(self):
+        with self.mon_lock:
+            if not self.mon_times:
+                return
+            end = self.mon_times[-1]
+            start = next((i for i, t in enumerate(self.mon_times) if t >= end - MONITOR_WINDOW_S), 0)
+            times = [t - end + MONITOR_WINDOW_S for t in self.mon_times[start:]]
+            cols = {c: v[start:] for c, v in self.mon_cols.items()}
+        labels = {RECORD_INPUTS[c][1]: v for c, v in cols.items()}
+        hall = RECORD_INPUTS[HALL_COL][1]
+        if labels.get(hall):
+            labels[hall] = hall_hz(times, labels[hall])
+        means = {k: statistics.fmean(v[-50:]) for k, v in labels.items() if v}
+        self.live_plot.duration = MONITOR_WINDOW_S
+        self.live_plot.xlabel = "Last 10 s"
+        self.live_plot.set_data(times, labels, means)
+        pcol = self.pressure_col()
+        if pcol and self.flow_cal and cols.get(pcol):
+            q = self.flow_cal.flow(statistics.fmean(cols[pcol][-53:]), self.zero_V)
+            self.progress_var.set(f"Monitoring (nothing is saved)   OA flow now ≈ {q:.0f} mL/min")
 
     # ---------- pump-off zero ----------
 
@@ -1072,7 +1174,7 @@ class InjectionApp:
                 f"still. The pressure is then averaged for {ZERO_S} s. Ready?"):
             return
         self.zeroing = True
-        for widget in (self.record_btn, self.connect_btn, self.zero_btn):
+        for widget in (self.record_btn, self.connect_btn, self.zero_btn, self.monitor_btn):
             widget.config(state="disabled")
         self.progress_var.set(f"Zeroing: reading the pressure for {ZERO_S} s...")
         threading.Thread(target=self._zero_worker, args=(pch,), daemon=True).start()
@@ -1350,6 +1452,7 @@ class InjectionApp:
                 self.connect_btn.config(text="Disconnect", state="normal")
                 self.record_btn.config(state="normal")
                 self.zero_btn.config(state="normal")
+                self.monitor_btn.config(state="normal")
             elif kind == "connect_error":
                 self.conn_status.set("Not connected")
                 self.connect_btn.config(state="normal")
@@ -1365,6 +1468,14 @@ class InjectionApp:
                 self.progress_var.set("Recording failed")
                 self.end_recording()
                 messagebox.showerror("Recording failed", payload)
+            elif kind == "monitor_stopped":
+                self.monitor_stop = None
+                self.live_plot.xlabel = "Time (s)"
+                self.monitor_btn.config(text="Monitor")
+                self.end_recording()
+                self.progress_var.set("Monitor stopped" if payload is None else "Monitor failed")
+                if payload:
+                    messagebox.showerror("Monitor stopped", payload)
             elif kind in ("zero_done", "zero_error"):
                 self.zeroing = False
                 self.end_recording()
@@ -1376,6 +1487,11 @@ class InjectionApp:
                     self.zero_V, self.zero_time = mean, datetime.now()
                     self.progress_var.set(f"Zeroed: {mean:.4f} V (noise {sd * 1000:.1f} mV)")
                     self.show_zero()
+
+        if self.monitor_stop is not None and not self.monitor_stop.is_set():
+            self.plot_tick = (self.plot_tick + 1) % 3
+            if self.plot_tick == 0 and self.tabs.index(self.tabs.select()) == 0:
+                self.draw_monitor()
 
         if self.record_start is not None:
             rec = self.recording
@@ -1402,6 +1518,8 @@ class InjectionApp:
         self.root.after(50, self.poll_events)
 
     def on_close(self):
+        if self.monitor_stop:
+            self.monitor_stop.set()
         if self.ser:
             self.ser.close()
         self.root.destroy()
