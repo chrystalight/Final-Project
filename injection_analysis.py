@@ -460,12 +460,12 @@ def write_trace(path, times, volts, pressure=None, zero_V=None, extra=None):
 
 
 def read_trace_inputs(path):
-    """Every per-input column of a trace ending in _V (except voltage_V and the zero), by name."""
+    """Every per-input column of a trace (all but time, voltage_V and the zero), by name."""
     with open(path, newline="") as f:
         rows = list(csv.DictReader(f))
     if not rows:
         return {}
-    cols = [c for c in rows[0] if c.endswith("_V") and c not in ("voltage_V", "pressure_zero_V")]
+    cols = [c for c in rows[0] if c not in ("time_s", "voltage_V", "pressure_zero_V")]
     return {c: [float(r[c]) for r in rows] for c in cols}
 
 

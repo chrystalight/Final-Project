@@ -66,16 +66,48 @@ PRESSURE_CHANNELS = {"A2": 2, "none": None}  # ADS1115 input of the OA pressure 
 # so whichever input the optical cell is really on, it's in the saved trace.
 # trace column -> (firmware input, label in the live view)
 RECORD_INPUTS = {
-    "ads_A0_V": (0, "ADS A0"),
-    "ads_A1_V": (1, "ADS A1"),
-    "pressure_V": (2, "ADS A2 pressure"),
+    "ads_A0_V": (0, "OA optical (ADS A0)"),
+    "ads_A1_V": (1, "ICA optical (ADS A1)"),
+    "pressure_V": (2, "OA pressure (ADS A2)"),
+    "hall_pulses": (99, "Inlet Hall flow"),
     "mega_A0_V": (10, "Mega A0"),
     "mega_A1_V": (11, "Mega A1"),
 }
+OPTICAL_COLS = ("ads_A0_V", "ads_A1_V", "mega_A0_V", "mega_A1_V")
+HALL_COL = "hall_pulses"
+DERIV_SMOOTH_S = 0.5    # running mean before differentiating
+DERIV_SPAN_S = 0.25     # derivative = slope over +/- this many seconds
+
+
+def sample_rate(ts):
+    return (len(ts) - 1) / (ts[-1] - ts[0]) if len(ts) > 1 and ts[-1] > ts[0] else 50.0
+
+
+def hall_hz(ts, pulses, window=1.0):
+    """Pulses per second over the trailing window."""
+    out, j = [], 0
+    for i, t in enumerate(ts):
+        while ts[j] < t - window:
+            j += 1
+        out.append((pulses[i] - pulses[j]) / (t - ts[j]) if t > ts[j] else 0.0)
+    return out
+
+
+def derivative(ts, ys):
+    """(smoothed signal, its time derivative per second)."""
+    rate = sample_rate(ts)
+    sm = ia.moving_average(ys, max(1, round(DERIV_SMOOTH_S * rate)))
+    k = max(1, round(DERIV_SPAN_S * rate))
+    n = len(sm)
+    out = []
+    for i in range(n):
+        a, b = max(0, i - k), min(n - 1, i + k)
+        out.append((sm[b] - sm[a]) / (ts[b] - ts[a]) if ts[b] > ts[a] else 0.0)
+    return sm, out
 # optical source -> (trace column, calibration channel)
 SOURCES = {
     "ADS A0": ("ads_A0_V", "A0"),
-    "ADS A1": ("ads_A1_V", "A1"),
+    "ADS A1 (ICA)": ("ads_A1_V", "A1"),
     "Mega A0": ("mega_A0_V", "A0"),
     "Mega A1": ("mega_A1_V", "A1"),
 }
@@ -200,6 +232,24 @@ class TracePlot(PlotCanvas):
                 points += [px, ymap(ylo), px, ymap(yhi)]
             if len(points) >= 4:
                 c.create_line(*points, fill=colour)
+
+
+class InputsPlot(LivePlot):
+    """The calibration GUI's stacked monitor, with each panel's own unit."""
+    UNITS = {RECORD_INPUTS[HALL_COL][1]: "pulses/s"}
+
+    def draw_panel(self, ch, times, volts, margins, last):
+        super().draw_panel(ch, times, volts, margins, last)
+        unit = self.UNITS.get(ch)
+        if unit:
+            c = self.canvas
+            for item in c.find_all():
+                if c.type(item) == "text":
+                    text = c.itemcget(item, "text")
+                    if text == f"{ch} voltage (V)":
+                        c.itemconfigure(item, text=f"{ch} ({unit})")
+                    elif text.startswith("mean ") and text.endswith(" V"):
+                        c.itemconfigure(item, text=text[:-2] + " " + unit)
 
 
 class LiveProcessor:
@@ -379,9 +429,9 @@ class InjectionApp:
         self.tabs.grid(row=2, column=0, sticky="nsew", padx=4)
         live_tab = ttk.Frame(self.tabs)
         self.tabs.add(live_tab, text="  Live: every input  ")
-        self.live_plot = LivePlot(live_tab)
-        self.live_plot.TRACE = {"ADS A0": "#1f5fbf", "ADS A1": "#7a3db8", "ADS A2 pressure": "#1f8a9a",
-                                "Mega A0": "#2a7d4b", "Mega A1": "#b5651d"}
+        self.live_plot = InputsPlot(live_tab)
+        self.live_plot.TRACE = dict(zip((label for _n, label in RECORD_INPUTS.values()),
+                                        ("#1f5fbf", "#7a3db8", "#1f8a9a", "#2a9d4b", "#888", "#888")))
         self.live_plot.xlabel = "Time (s)"
         self.live_plot.pack(fill="both", expand=True, padx=3, pady=3)
         plots = ttk.Frame(self.tabs)
@@ -458,8 +508,19 @@ class InjectionApp:
             ("cumint", "∫c dt so far", "∫c dt (s)", 0.001),
             ("calcurve", "Calibration curve, with this pulse's peak", "Absorbance", 0.005),
             ("flowcal", "Flow calibration line, with this run", "Flow (mL/min)", 5.0),
-        ] + [(f"raw:{col}", f"Raw input: {label}", "Voltage (V)", 0.002)
-             for col, (_n, label) in RECORD_INPUTS.items()]
+        ]
+        for col, (_n, label) in RECORD_INPUTS.items():
+            if col == HALL_COL:
+                self.all_specs += [(f"raw:{col}", f"{label}: pulse rate", "Pulses/s", 1.0),
+                                   (f"d:{col}", f"{label}: rate of change", "Pulses/s per s", 1.0),
+                                   (f"x:{col}", f"{label}: total pulses", "Pulses", 1.0)]
+            else:
+                third = ("OA flow from it", "Flow (mL/min)", 5.0) if col == "pressure_V" else \
+                    ("absorbance vs its own baseline", "Absorbance", 0.005)
+                self.all_specs += [(f"raw:{col}", f"{label}: raw (grey) and {DERIV_SMOOTH_S:g} s mean",
+                                    "Voltage (V)", 0.002),
+                                   (f"d:{col}", f"{label}: rate of change", "V/s", 0.002),
+                                   (f"x:{col}", f"{label}: {third[0]}", third[1], third[2])]
         self.all_plots = {}
         cols = 3
         for c in range(cols):
@@ -568,14 +629,43 @@ class InjectionApp:
                            note=cal.describe())
 
         inputs = self.trace.get("inputs") or {}
+        base_end = res["baseline_end"]
         for col, (_n, label) in RECORD_INPUTS.items():
             vals = inputs.get(col)
-            if vals and len(vals) == len(t):
-                P[f"raw:{col}"].show(dur, [(t, vals, "#555")], spans,
-                                     note=f"mean {statistics.fmean(vals):.4f} V, "
-                                          f"range {min(vals):.4f}-{max(vals):.4f} V")
+            keys = (f"raw:{col}", f"d:{col}", f"x:{col}")
+            if not vals or len(vals) != len(t):
+                for k in keys:
+                    P[k].show(dur, empty_text=f"{label} wasn't recorded in this trace")
+                continue
+            colour = self.live_plot.TRACE.get(label, "#1f5fbf")
+            if col == HALL_COL:
+                hz = hall_hz(t, vals)
+                _sm, d = derivative(t, hz)
+                P[keys[0]].show(dur, [(t, hz, colour, 2)], spans,
+                                note=f"mean {statistics.fmean(hz):.1f} pulses/s")
+                P[keys[1]].show(dur, [(t, d, colour, 2)], spans, [(0.0, NOTE, "")])
+                P[keys[2]].show(dur, [(t, [v - vals[0] for v in vals], colour, 2)], spans,
+                                note=f"{vals[-1] - vals[0]:.0f} pulses in {dur:.0f} s")
+                continue
+            sm, d = derivative(t, vals)
+            P[keys[0]].show(dur, [(t, vals, "#c8c8c8"), (t, sm, colour, 2)], spans,
+                            note=f"mean {statistics.fmean(vals):.4f} V, "
+                                 f"range {min(vals):.4f}-{max(vals):.4f} V")
+            P[keys[1]].show(dur, [(t, d, colour, 2)], spans, [(0.0, NOTE, "")],
+                            note=f"largest rise {max(d):+.4f} V/s, largest fall {min(d):+.4f} V/s")
+            if col == "pressure_V":
+                if "flow_series" in res:
+                    P[keys[2]].show(dur, [(t, res["flow_series"], colour, 2)], spans, [(0.0, NOTE, "")])
+                else:
+                    P[keys[2]].show(dur, empty_text="No flow calibration")
+                continue
+            i0 = statistics.fmean(sm[:base_end + 1])
+            if i0 > 0.05:
+                absorb = [math.log10(i0 / max(v, 1e-6)) for v in sm]
+                P[keys[2]].show(dur, [(t, absorb, ABSORB, 2)], spans, [(0.0, NOTE, "")],
+                                note=f"I₀ = {i0:.4f} V, peak A = {max(absorb):.4f}")
             else:
-                P[f"raw:{col}"].show(dur, empty_text=f"{label} wasn't recorded in this trace")
+                P[keys[2]].show(dur, empty_text=f"Reads {i0 * 1000:.0f} mV: dark or not connected")
 
     def refresh_ports(self):
         labels, best = serial_port_choices()
@@ -606,6 +696,9 @@ class InjectionApp:
         cols = {RECORD_INPUTS[c][1]: v[:n] for c, v in self.live_cols.items()}
         n = min([n] + [len(v) for v in cols.values()])
         cols = {k: v[:n] for k, v in cols.items()}
+        hall = RECORD_INPUTS[HALL_COL][1]
+        if cols.get(hall):
+            cols[hall] = hall_hz(self.live_times[:n], cols[hall])
         means = {k: statistics.fmean(v[-50:]) for k, v in cols.items() if v}
         self.live_plot.duration = self.recording["duration"]
         self.live_plot.set_data(self.live_times[:n], cols, means)
@@ -900,7 +993,7 @@ class InjectionApp:
                                    "calibration_logger.ino again)")
                     if "unknown command" in reason or "channel out of range" in reason:
                         reason += (" (the Arduino has an old calibration_logger: upload "
-                                   "calibration_logger.ino again, it should say v3)")
+                                   "calibration_logger.ino again, it should say v4)")
                     raise RuntimeError(f"Arduino: {reason}")
                 if line == "START":
                     started = True
