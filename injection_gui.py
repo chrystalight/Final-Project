@@ -57,7 +57,7 @@ LOG_FIELDS = [
     "calibration_files", "flow_calibration_files", "warnings",
 ]  # sd_ columns are 1σ
 LOG_NAME = "injection_log_v2.csv"  # new columns, so a new file next to the old injection_log.csv
-MAX_DURATION_S = 300    # the firmware's limit
+MAX_DURATION_S = 1800   # the firmware's limit (30 min)
 INJECT_DELAY_S = 0.5    # prompt a little after the baseline window ends
 RATE_ONE_HZ = 155.5     # sample rate the firmware achieves on one input, for sizing the live filters
 RATE_TWO_HZ = 80.3      # ... and on two inputs (optical + pressure)
@@ -71,6 +71,7 @@ RECORD_INPUTS = {
     "ads_A2_V": (2, "ADS A2"),
     "ads_A3_V": (3, "ADS A3"),
     "hall_pulses": (99, "Inlet Hall flow"),
+    "tank_temp_C": (98, "Tank temperature"),  # DS18B20 on pin 3, factory calibration
 }
 # Each cell keeps the input it was on in the dilution series (the bright cell is still on A0),
 # so the calibration follows the input: a cell on ADS A1 uses the A1 dilution curve.
@@ -81,6 +82,9 @@ def cal_channel_for(source, fallback):
     return ch if ch in ("A0", "A1") else fallback
 
 HALL_COL = "hall_pulses"
+TEMP_COL = "tank_temp_C"
+TEMP_NONE = -100.0      # the firmware sends -127 when no DS18B20 answers
+TEMP_SMOOTH_S = 10.0    # the DS18B20 updates every 0.76 s in 0.0625 °C steps
 DERIV_SMOOTH_S = 0.5    # running mean before differentiating
 DERIV_SPAN_S = 0.25     # derivative = slope over +/- this many seconds
 
@@ -239,7 +243,7 @@ class TracePlot(PlotCanvas):
 
 class InputsPlot(LivePlot):
     """The calibration GUI's stacked monitor, with each panel's own unit."""
-    UNITS = {RECORD_INPUTS[HALL_COL][1]: "pulses/s"}
+    UNITS = {RECORD_INPUTS[HALL_COL][1]: "pulses/s", RECORD_INPUTS[TEMP_COL][1]: "°C"}
 
     def draw_panel(self, ch, times, volts, margins, last):
         before = set(self.canvas.find_all())
@@ -540,7 +544,13 @@ class InjectionApp:
             ("flowcal", "Flow calibration line, with this run", "Flow (mL/min)", 5.0),
         ]
         for col, (_n, label) in RECORD_INPUTS.items():
-            if col == HALL_COL:
+            if col == TEMP_COL:
+                self.all_specs += [(f"raw:{col}", f"{label}: raw (grey) and {TEMP_SMOOTH_S:g} s mean", "°C", 0.1),
+                                   (f"d:{col}", f"{label}: rate of change ({TEMP_SMOOTH_S:g} s mean)",
+                                    "°C per min", 0.01),
+                                   (f"x:{col}", f"{label}: change since the start, with the straight-line trend",
+                                    "°C", 0.1)]
+            elif col == HALL_COL:
                 self.all_specs += [(f"raw:{col}", f"{label}: pulse rate", "Pulses/s", 1.0),
                                    (f"d:{col}", f"{label}: rate of change", "Pulses/s per s", 1.0),
                                    (f"x:{col}", f"{label}: total pulses", "Pulses", 1.0)]
@@ -667,6 +677,9 @@ class InjectionApp:
                     P[k].show(dur, empty_text=f"{label} wasn't recorded in this trace")
                 continue
             colour = self.live_plot.TRACE.get(label, "#1f5fbf")
+            if col == TEMP_COL:
+                self.draw_temperature(P, keys, t, vals, dur, spans, colour)
+                continue
             if col == HALL_COL:
                 hz = hall_hz(t, vals)
                 _sm, d = derivative(t, hz)
@@ -695,6 +708,32 @@ class InjectionApp:
                                 note=f"I₀ = {i0:.4f} V, peak A = {max(absorb):.4f}")
             else:
                 P[keys[2]].show(dur, empty_text=f"Reads {i0 * 1000:.0f} mV: dark or not connected")
+
+    def draw_temperature(self, P, keys, t, vals, dur, spans, colour):
+        if min(vals) < TEMP_NONE:
+            for k in keys:
+                P[k].show(dur, empty_text="No DS18B20 answered (-127): check the 4.7 kΩ pull-up and pin 3")
+            return
+        rate = sample_rate(t)
+        sm = ia.moving_average(vals, max(1, round(TEMP_SMOOTH_S * rate)))
+        k = max(1, round(TEMP_SMOOTH_S / 2 * rate))
+        d = [60 * (sm[min(len(sm) - 1, i + k)] - sm[max(0, i - k)])
+             / max(1e-9, t[min(len(t) - 1, i + k)] - t[max(0, i - k)]) for i in range(len(sm))]
+        P[keys[0]].show(dur, [(t, vals, "#c8c8c8"), (t, sm, colour, 2)], spans,
+                        note=f"mean {statistics.fmean(vals):.2f} °C, range {min(vals):.2f}-{max(vals):.2f} °C")
+        P[keys[1]].show(dur, [(t, d, colour, 2)], spans, [(0.0, NOTE, "")])
+        # least-squares line: is the pump heating the water?
+        mt, mv = statistics.fmean(t), statistics.fmean(vals)
+        sxx = sum((x - mt) ** 2 for x in t)
+        slope = sum((x - mt) * (v - mv) for x, v in zip(t, vals)) / sxx if sxx else 0.0
+        resid = [v - (mv + slope * (x - mt)) for x, v in zip(t, vals)]
+        # samples repeat between 0.76 s updates, so count independent readings, not samples
+        n_eff = max(3, (t[-1] - t[0]) / 0.76)
+        se = (statistics.fmean(r * r for r in resid) / max(1e-12, sxx / len(t) * n_eff)) ** 0.5
+        fit = [mv + slope * (x - mt) - vals[0] for x in t]
+        P[keys[2]].show(dur, [(t, [v - vals[0] for v in sm], colour, 2), (t, fit, LIMIT, 1)], spans,
+                        [(0.0, NOTE, "")],
+                        note=f"trend {slope * 600:+.3f} ± {2 * se * 600:.3f} °C per 10 min (±2σ)")
 
     def refresh_ports(self):
         labels, best = serial_port_choices()
@@ -1035,7 +1074,7 @@ class InjectionApp:
                                    "calibration_logger.ino again)")
                     if "unknown command" in reason or "channel out of range" in reason:
                         reason += (" (the Arduino has an old calibration_logger: upload "
-                                   "calibration_logger.ino again, it should say v4)")
+                                   "calibration_logger.ino again, it should say v5)")
                     raise RuntimeError(f"Arduino: {reason}")
                 if line == "START":
                     started = True
@@ -1047,7 +1086,7 @@ class InjectionApp:
                         bad = bad + 1
                         if bad >= 20:
                             got, want = len(parts) - 1, len(lists)
-                            raise RuntimeError(f"The Arduino sent {got} values per line instead of {want}: it has old firmware. Upload calibration_logger/calibration_logger.ino from the latest pull (it starts with BOOT calibration_logger v4), then reconnect.")
+                            raise RuntimeError(f"The Arduino sent {got} values per line instead of {want}: it has old firmware. Upload calibration_logger/calibration_logger.ino from the latest pull (it starts with BOOT calibration_logger v5), then reconnect.")
                         continue  # a garbled line
                     values = [float(x) for x in parts[1:]]
                     times.append(int(parts[0]) / 1e6)  # times first, so no list is longer than times
@@ -1168,7 +1207,7 @@ class InjectionApp:
                     if line.startswith("ERR"):
                         reason = line[4:]
                         if "unknown command" in reason or "out of range" in reason:
-                            reason += " (upload calibration_logger.ino again, it should say v4)"
+                            reason += " (upload calibration_logger.ino again, it should say v5)"
                         raise RuntimeError(f"Arduino: {reason}")
                     if line.startswith("END"):
                         break
@@ -1177,7 +1216,7 @@ class InjectionApp:
                         bad = bad + 1
                         if bad >= 20:
                             got, want = len(parts) - 1, len(cols)
-                            raise RuntimeError(f"The Arduino sent {got} values per line instead of {want}: it has old firmware. Upload calibration_logger/calibration_logger.ino from the latest pull (it starts with BOOT calibration_logger v4), then reconnect.")
+                            raise RuntimeError(f"The Arduino sent {got} values per line instead of {want}: it has old firmware. Upload calibration_logger/calibration_logger.ino from the latest pull (it starts with BOOT calibration_logger v5), then reconnect.")
                         continue
                     try:
                         t = base + int(parts[0]) / 1e6
@@ -1519,8 +1558,8 @@ class InjectionApp:
             if kind == "connected":
                 self.ser = payload
                 fw = getattr(self, "firmware", None) or "firmware version unknown (no reset on connect)"
-                if fw.startswith("calibration_logger") and not fw.endswith("v4"):
-                    fw += "  ⚠ OLD: upload calibration_logger.ino (v4)"
+                if fw.startswith("calibration_logger") and not fw.endswith("v5"):
+                    fw += "  ⚠ OLD: upload calibration_logger.ino (v5)"
                 self.conn_status.set(f"Connected to {self.ser.port}: {fw}")
                 self.connect_btn.config(text="Disconnect", state="normal")
                 self.record_btn.config(state="normal")
@@ -1580,13 +1619,16 @@ class InjectionApp:
                 self.prompt_var.set("Wait for the dye to wash out")
                 self.prompt.config(foreground=NOTE)
             self.progress_var.set(f"Recording... {elapsed:.0f} / {rec['duration']:g} s")
-            self.plot_tick = (self.plot_tick + 1) % 3  # redraw every third poll, ~7 Hz
-            if self.plot_tick == 0 and self.live_times:
+            # Redraw at ~7 Hz, but a long recording's redraw gets slow, so never spend more
+            # than about a fifth of the time drawing (keeps the window responsive).
+            now = time.monotonic()
+            if now >= getattr(self, "next_draw", 0.0) and self.live_times:
                 tab = self.tabs.index(self.tabs.select())
                 if tab == 0:
                     self.draw_live_inputs()
                 elif tab == 1 and self.live_volts:
                     self.draw_live()
+                self.next_draw = now + max(0.15, 5 * (time.monotonic() - now))
 
         self.root.after(50, self.poll_events)
 

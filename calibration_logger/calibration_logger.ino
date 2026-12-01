@@ -17,7 +17,9 @@
 //                          "END <n_passes>" (e.g. "M 60000 0 2" = OA cell + OA pressure).
 //                          <ch> 0-3 = ADS1115 A0-A3; 10-25 = the Mega's own pin A0-A15
 //                          (analogRead, 0-5 V); 99 = Hall flow sensor pulses counted
-//                          since boot (pin 2), e.g. "M 60000 0 1 2 10 11 99"
+//                          since boot (pin 2); 98 = DS18B20 tank temperature in deg C
+//                          (pin 3, factory calibration, updated every 0.76 s; -127 means
+//                          no sensor answered), e.g. "M 600000 0 1 2 3 99 98"
 //   "B <ms>"            -> both channels at once: "START", then
 //                          "<t_us>,<A0 volts>,<A1 volts>" per sample pair,
 //                          then "END <n_pairs>" (each channel at ~half the rate)
@@ -32,10 +34,14 @@
 //
 // Both LEDs stay on the whole time so they are thermally settled between trials.
 //
-// Requires the "Adafruit ADS1X15" library.
+// Requires the "Adafruit ADS1X15" and "OneWire" (Paul Stoffregen) libraries.
+//
+// DS18B20 wiring: red -> 5V, black -> GND, yellow (data) -> pin 3, and a 4.7 kOhm
+// resistor between data and 5V.
 
 #include <Wire.h>
 #include <Adafruit_ADS1X15.h>
+#include <OneWire.h>
 
 const uint8_t NUM_CHANNELS = 4;  // ADS1115 inputs A0-A3
 const uint8_t NUM_LEDS = 2;
@@ -43,6 +49,13 @@ const uint8_t MAX_INPUTS = 6;     // most inputs one "M" command can record
 const uint8_t DIRECT_BASE = 10;   // "M" input numbers 10+ are the Mega's own analog pins
 const uint8_t HALL_INPUT = 99;    // "M" input number for the Hall flow sensor's pulse count
 const uint8_t HALL_PIN = 2;       // Hall signal -> pin 2 (an interrupt pin)
+const uint8_t TEMP_INPUT = 98;    // "M" input number for the DS18B20 temperature (deg C)
+const uint8_t TEMP_PIN = 3;       // DS18B20 data -> pin 3, 4.7 kOhm pull-up to 5V
+const unsigned long TEMP_CONVERT_MS = 760;  // 12-bit conversion takes up to 750 ms
+const float TEMP_NONE = -127.0;   // reported when no sensor answers
+OneWire oneWire(TEMP_PIN);
+float tempC = TEMP_NONE;
+unsigned long tempStartMs = 0;
 volatile unsigned long hallPulses = 0;
 void onHallPulse() { hallPulses++; }
 const uint8_t LED_PINS[NUM_LEDS] = {8, 9};
@@ -54,7 +67,7 @@ const uint8_t LED_PINS[NUM_LEDS] = {8, 9};
 // The pressure sensor uses GAIN_TWOTHIRDS, as in flow_logger, where it was calibrated.
 const adsGain_t GAINS[NUM_CHANNELS] = {GAIN_ONE, GAIN_ONE, GAIN_TWOTHIRDS, GAIN_TWOTHIRDS};
 
-const unsigned long MAX_DURATION_MS = 300000;  // 5 min, long enough for an injection to wash out
+const unsigned long MAX_DURATION_MS = 1800000;  // 30 min, for long ambient/drift runs
 const unsigned long DIRECT_PERIOD_US = 4000;    // direct pin reads at 250 Hz
 
 Adafruit_ADS1115 ads;
@@ -64,7 +77,7 @@ uint8_t cmdLen = 0;
 
 void setup() {
   Serial.begin(115200);
-  Serial.println("BOOT calibration_logger v4");  // bump when this sketch changes
+  Serial.println("BOOT calibration_logger v5");  // bump when this sketch changes
   for (uint8_t i = 0; i < NUM_LEDS; i++) {
     pinMode(LED_PINS[i], OUTPUT);
     digitalWrite(LED_PINS[i], HIGH);
@@ -155,7 +168,7 @@ void handleCommand(const char *cmd) {
     for (uint8_t i = 0; i < count; i++) {
       bool ads_in = c[i] >= 0 && c[i] < NUM_CHANNELS;
       bool mega_in = c[i] >= DIRECT_BASE && c[i] < DIRECT_BASE + NUM_ANALOG_INPUTS;
-      if (!ads_in && !mega_in && c[i] != HALL_INPUT) {
+      if (!ads_in && !mega_in && c[i] != HALL_INPUT && c[i] != TEMP_INPUT) {
         Serial.println("ERR channel out of range");
         return;
       }
@@ -195,11 +208,41 @@ void recordDirect(uint8_t pin, unsigned long durationMs) {
   Serial.println(n);
 }
 
+// DS18B20 (one sensor on the bus, so no ROM search): start a conversion, read it later.
+void startTemp() {
+  tempStartMs = millis();
+  if (oneWire.reset()) {
+    oneWire.skip();
+    oneWire.write(0x44);  // convert T
+  }
+}
+
+// Reads the finished conversion into tempC (TEMP_NONE if nothing answers; a reading
+// that fails its CRC keeps the previous value), then starts the next one.
+void readTemp() {
+  if (!oneWire.reset()) {
+    tempC = TEMP_NONE;
+  } else {
+    oneWire.skip();
+    oneWire.write(0xBE);  // read scratchpad
+    uint8_t d[9];
+    for (uint8_t i = 0; i < 9; i++) d[i] = oneWire.read();
+    if (OneWire::crc8(d, 8) == d[8]) {
+      tempC = (int16_t)((d[1] << 8) | d[0]) / 16.0;  // factory calibration: 1/16 deg C per count
+    }
+  }
+  startTemp();
+}
+
 // Reads each listed channel in turn (with its own gain) and prints one line per pass.
 void record(const uint8_t *chans, uint8_t count, unsigned long durationMs) {
   for (uint8_t i = 0; i < count; i++) {
     if (chans[i] == HALL_INPUT) {
       // nothing to set up
+    } else if (chans[i] == TEMP_INPUT) {
+      startTemp();               // first reading before START, so every line has a real value
+      delay(TEMP_CONVERT_MS);
+      readTemp();
     } else if (chans[i] >= DIRECT_BASE) {
       analogRead(A0 + chans[i] - DIRECT_BASE);  // discard first read after switching pins
     } else {
@@ -215,7 +258,10 @@ void record(const uint8_t *chans, uint8_t count, unsigned long durationMs) {
   float volts[MAX_INPUTS];
   while (micros() - t0 < durationUs) {
     for (uint8_t i = 0; i < count; i++) {
-      if (chans[i] == HALL_INPUT) {
+      if (chans[i] == TEMP_INPUT) {
+        if (millis() - tempStartMs >= TEMP_CONVERT_MS) readTemp();  // ~6 ms, once per 0.76 s
+        volts[i] = tempC;
+      } else if (chans[i] == HALL_INPUT) {
         noInterrupts();
         volts[i] = hallPulses;
         interrupts();
