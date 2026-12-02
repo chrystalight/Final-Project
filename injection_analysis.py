@@ -439,7 +439,20 @@ def analyze(times, volts, cal, injected_mL=None, flow_mL_min=None, flow_rel_unc=
     if start == first:
         warn("Dye was already arriving when the baseline window ended. "
              "Wait longer before injecting, or shorten the baseline.")
-    if end == n - 1:
+
+    # Recirculation: dye reaching the tank comes back round, so the tail may sit above the
+    # baseline for good. The classic indicator-dilution fix (Stewart-Hamilton): fit an
+    # exponential to the first-pass washout, from 70 % down to 35 % of the peak, and
+    # replace everything after that with the fitted tail, c(t_cut) x tau.
+    tail = recirculation_tail(times, frac, peak, end)
+    if tail:
+        end = tail["cut_index"]
+        res.update(tail_tau_s=tail["tau"], tail_cut_index=end, tail_c=tail["c_cut"],
+                   recirculation_level=tail["plateau"])
+        warn(f"Recirculation: the signal settles at {tail['plateau']:.0%} of the peak instead of "
+             f"returning to baseline, so the tail after {times[end]:.1f} s is the exponential fit of "
+             f"the washout (tau = {tail['tau']:.1f} s) instead of the measured signal.")
+    elif end == n - 1:
         warn("The signal never returned to baseline, so the end of the pulse is cut off "
              "and the dye is underestimated. Record for longer.")
 
@@ -448,6 +461,9 @@ def analyze(times, volts, cal, injected_mL=None, flow_mL_min=None, flow_rel_unc=
         dt = times[i + 1] - times[i]
         integral += 0.5 * (frac[i] + frac[i + 1]) * dt
         inv_slope += 0.5 * (1 / cal.slope_at(A[i]) + 1 / cal.slope_at(A[i + 1])) * dt
+    if tail:  # the extrapolated tail: integral of c_cut exp(-(t - t_cut)/tau) dt = c_cut tau
+        integral += tail["c_cut"] * tail["tau"]
+        inv_slope += tail["tau"] / cal.slope_at(A[end])
     above = sum(1 for i in range(start, end + 1) if conv[i][1]) / (end - start + 1)
     if above > 0:
         warn(f"{above:.0%} of the pulse is above the calibrated range (A > {cal.max_A:.3f}), "
@@ -489,6 +505,8 @@ def analyze(times, volts, cal, injected_mL=None, flow_mL_min=None, flow_rel_unc=
         # dye flow rate (mL of dye per s) = Q(t) c(t); its integral is the dye volume
         flux = [qi / 60 * ci for qi, ci in zip(q, frac)]
         vol = sum(0.5 * (flux[i] + flux[i + 1]) * (times[i + 1] - times[i]) for i in range(start, end))
+        if tail:
+            vol += q[end] / 60 * tail["c_cut"] * tail["tau"]
         res.update(dye_flux=flux, dye_mL=vol, sd_dye_mL=abs(vol) * math.hypot(rel_q, rel_integral))
         if dye_injected:
             r = vol / dye_injected
@@ -497,6 +515,36 @@ def analyze(times, volts, cal, injected_mL=None, flow_mL_min=None, flow_rel_unc=
         q_implied = dye_injected / integral * 60
         res.update(implied_flow_mL_min=q_implied, sd_implied_flow=q_implied * rel_integral)
     return res
+
+
+def recirculation_tail(times, frac, peak, end, hi=0.7, lo=0.35, min_fit_s=1.0, plateau_frac=0.15):
+    """If the dye doesn't wash out (the last 2 s sit above plateau_frac of the peak, or the
+    pulse runs to the end of the trace), fit ln c = a - t/tau to the falling side between
+    hi and lo of the peak. Returns {"cut_index", "tau", "c_cut", "plateau"} or None."""
+    n, cp = len(frac), frac[peak]
+    if cp <= 0:
+        return None
+    last = [frac[i] for i in range(n) if times[i] >= times[-1] - 2.0]
+    plateau = statistics.fmean(last) / cp
+    if end < n - 1 and plateau < plateau_frac:
+        return None  # it washed out: use the measured signal
+    i = peak
+    while i < n - 1 and frac[i] > hi * cp:
+        i += 1
+    j = i
+    while j < n - 1 and frac[j] > lo * cp:
+        j += 1
+    pts = [(times[k], math.log(frac[k])) for k in range(i, j + 1) if frac[k] > 0]
+    if j >= n - 1 or len(pts) < 5 or times[j] - times[i] < min_fit_s:
+        return None  # it never fell far enough to fit
+    mt = statistics.fmean(x for x, _ in pts)
+    my = statistics.fmean(y for _, y in pts)
+    sxx = sum((x - mt) ** 2 for x, _ in pts)
+    b = sum((x - mt) * (y - my) for x, y in pts) / sxx
+    if b >= 0:
+        return None
+    tau = -1 / b
+    return {"cut_index": j, "tau": tau, "c_cut": math.exp(my + b * (times[j] - mt)), "plateau": plateau}
 
 
 # ---------- files ----------
