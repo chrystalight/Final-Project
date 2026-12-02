@@ -41,7 +41,9 @@ def load(f):
             "t": t, "inp": inp, **res}
 
 
-all_trials = [load(f) for f in sorted(glob.glob(str(HERE.parent / "injection_data" / "*aim-*[0-9].csv")))]
+# Only the 1 Dec labelled injections; the 2 Dec files with aim- in the name are priming and
+# temperature recordings (no real injection).
+all_trials = [load(f) for f in sorted(glob.glob(str(HERE.parent / "injection_data" / "*aim-*_20261201-*[0-9].csv")))]
 # From 22:50 on 1 Dec the injections used the large catheter (not recorded in the files).
 # The classification uses the small-catheter set; the large catheter is compared separately.
 BIG_FROM = "2250"
@@ -113,12 +115,9 @@ fig.savefig(HERE / "oa_traces_by_aim.png")
 tr = next(t for t in trials if "211338" in t["file"])
 r = tr["OA"]
 raw_A = [math.log10(r["I0_V"] / max(v, 1e-6)) for v in tr["inp"]["ads_A1_V"]]
-old = ia.moving_average(ia.median_filter(tr["inp"]["ads_A1_V"], 5), 9)
-old_A = [math.log10(r["I0_V"] / max(v, 1e-6)) for v in old]
 fig, ax = plt.subplots(figsize=(7, 4.5), dpi=150)
 ax.plot(tr["t"], raw_A, color="#c8c8c8", lw=0.8, label="raw")
-ax.plot(tr["t"], old_A, color="#e39b7b", lw=1.2, label="old filter (0.1 s median + 0.25 s mean)")
-ax.plot(tr["t"], r["A"], color=COL["OA"], lw=2.2, label="new: 2 s median (bubbles) + 0.5 s mean")
+ax.plot(tr["t"], r["A"], color=COL["OA"], lw=2.2, label="filtered: medians (0.1 s, 2 s) + 0.5 s mean")
 ax.axhline(0, color="k", lw=0.6)
 ax.set_ylim(min(r["A"]) - 0.05, max(r["A"]) * 1.4)
 ax.set_xlabel("Time (s)")
