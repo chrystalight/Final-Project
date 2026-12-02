@@ -48,7 +48,8 @@ KEEP_S = 120              # seconds of history kept in memory
 PUMP_ON_ML_MIN = 20       # inlet flow above this = pump running
 RIPPLE_PRIMED_V = 0.040   # pressure-sensor ripple (sd over 5 s) above this = liquid-coupled branch
 CELL_DARK_V = 0.09        # cell baseline below this = air in the cell (or the gain resistor is off)
-BUBBLE_FRAC = 0.02        # >2% of samples brighter than the running median by 10% = bubbles
+BUBBLE_JUMP = 1.25        # a reading 25% brighter than the 2 s running median is a bubble spike
+BUBBLE_FRAC = 0.08        # bubbles flagged when more than 8% of the last 5 s are spikes
 
 # Live absorbance and detection
 BASELINE_EVERY_S = 5.0    # re-take I0 every 5 s while idle
@@ -109,8 +110,6 @@ class DemoApp:
         self.n_inj = 0
         self._build()
         self.refresh_ports()
-        if BENCH_DEFAULT.exists():
-            self.load_benchmark(BENCH_DEFAULT, quiet=True)
         root.after(100, self.poll)
 
     # ---------- layout ----------
@@ -187,14 +186,17 @@ class DemoApp:
         self.fig = Figure(figsize=(7.5, 4.2), dpi=100)
         self.ax_oa = self.fig.add_subplot(211)
         self.ax_ica = self.fig.add_subplot(212, sharex=self.ax_oa)
-        for ax, lab in ((self.ax_oa, "OA absorbance"), (self.ax_ica, "ICA absorbance")):
+        for ax, lab in ((self.ax_oa, "OA cell output (V)"), (self.ax_ica, "ICA cell output (V)")):
             ax.set_ylabel(lab)
             ax.grid(alpha=0.3)
         self.ax_ica.set_xlabel("seconds ago")
         self.lines = {"oa": self.ax_oa.plot([], [], color="#1f8a9a", lw=2)[0],
                       "ica": self.ax_ica.plot([], [], color="#7a3db8", lw=2)[0]}
-        self.thr_lines = {"oa": self.ax_oa.axhline(0, color=BAD, ls="--", lw=1),
-                          "ica": self.ax_ica.axhline(0, color=BAD, ls="--", lw=1)}
+        # grey: baseline I0; red dashed: detection level; green dotted: the expert's reflux limit
+        self.base_lines = {"oa": self.ax_oa.axhline(float("nan"), color="0.5", lw=1),
+                           "ica": self.ax_ica.axhline(float("nan"), color="0.5", lw=1)}
+        self.thr_lines = {"oa": self.ax_oa.axhline(float("nan"), color=BAD, ls="--", lw=1),
+                          "ica": self.ax_ica.axhline(float("nan"), color=BAD, ls="--", lw=1)}
         self.lim_line = self.ax_ica.axhline(float("nan"), color=GOOD, ls=":", lw=1.5)
         self.fig.tight_layout()
         self.canvas = FigureCanvasTkAgg(self.fig, master=right)
@@ -366,7 +368,7 @@ class DemoApp:
             v = w[col]
             base = statistics.median(v)
             med = ia.median_filter(v, odd(2.0 * RATE_HZ))
-            bubbles = sum(1 for a, m in zip(v, med) if a > 1.10 * m) / len(v)
+            bubbles = sum(1 for a, m in zip(v, med) if a > BUBBLE_JUMP * m) / len(v)
             if base < CELL_DARK_V:
                 ok[k + "_cell"], msg = False, f"dark ({base * 1000:.0f} mV): air in the cell, or gain resistor off"
             elif bubbles > BUBBLE_FRAC:
@@ -480,9 +482,13 @@ class DemoApp:
         if self.base is None or (self.state == "idle" and w["t"][-1] - self.base["t"] >= BASELINE_EVERY_S
                                  and self.above_since is None):
             self.take_baseline()
-            if self.state == "idle":
+            if self.state == "idle" and (self.bench or self.armed_benchmark):
                 self.state_var.set("Watching: baseline updated every 5 s" +
                                    (" · benchmark armed" if self.armed_benchmark else ""))
+        if self.state == "idle" and not (self.bench or self.armed_benchmark):
+            self.state_var.set("Not watching for injections yet: set or load a benchmark first")
+            self.above_since = None
+            return
         recent = self.window(1.5)
         above = False
         for k, col in (("oa", "oa_cell"), ("ica", "ica_cell")):
@@ -580,23 +586,30 @@ class DemoApp:
 
     # ---------- plot ----------
     def draw(self):
-        if self.base is None:
-            return
+        """The cells' output voltage (dye darkens the cell, so an injection is a dip). Reference
+        lines are the absorbance levels converted back to volts: V = I0 x 10^(-A)."""
         w = self.window(30.0)
+        if not w or len(w["t"]) < 2:
+            return
         t_end = w["t"][-1]
         x = [t - t_end for t in w["t"]]
         filt = self.filter_var.get()
         for k, col, ax in (("oa", "oa_cell", self.ax_oa), ("ica", "ica_cell", self.ax_ica)):
-            a = absorbance(self.base["I0"][k], live_filter(w[col]) if filt else w[col])
-            self.lines[k].set_data(x, a)
-            thr = self.threshold(k)
-            self.thr_lines[k].set_ydata([thr, thr])
-            top = max(max(a), thr * 2, 0.01)
-            if k == "ica" and self.bench:
-                lim = max(self.bench["ica_reflux"], thr)
-                self.lim_line.set_ydata([lim, lim])
-                top = max(top, lim * 1.3)
-            ax.set_ylim(min(min(a), -thr), top * 1.15)
+            v = live_filter(w[col]) if filt else w[col]
+            self.lines[k].set_data(x, v)
+            lo, hi = min(v), max(v)
+            if self.base is not None:
+                i0 = self.base["I0"][k]
+                det = i0 * 10 ** (-self.threshold(k))
+                self.base_lines[k].set_ydata([i0, i0])
+                self.thr_lines[k].set_ydata([det, det])
+                lo, hi = min(lo, det), max(hi, i0)
+                if k == "ica" and self.bench:
+                    lim = i0 * 10 ** (-max(self.bench["ica_reflux"], self.threshold(k)))
+                    self.lim_line.set_ydata([lim, lim])
+                    lo = min(lo, lim)
+            pad = max((hi - lo) * 0.15, 0.002)
+            ax.set_ylim(lo - pad, hi + pad)
         self.ax_oa.set_xlim(-30, 0)
         self.canvas.draw_idle()
 
