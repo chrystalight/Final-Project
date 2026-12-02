@@ -77,11 +77,11 @@ figcaption{color:var(--mute);font-size:14px;margin-top:.5em;max-width:72ch}
 <header class="band top">
   <div class="wrap">
     <h1>SimOne sensor fusion pipeline</h1>
-    <p class="lede">Each branch's flow is measured two ways: a flow sensor, and the dye passing its optical cell. The inlet Hall sensor measures the total. Conservation of mass ties the three together, so one Kalman filter can fuse them, flag the sensor that disagrees, and keep going when one dies. The fused flows plus the two dye curves give the features the classifier uses. Below: the design, the signal conditioning as built, and what 14 labelled injections on 1 Dec showed.</p>
+    <p class="lede">Each branch's flow is measured two ways: a flow sensor, and the dye passing its optical cell. The inlet Hall sensor measures the total. Conservation of mass ties the three together, so one Kalman filter can fuse them, flag the sensor that disagrees, and keep going when one dies. The fused flows plus the two dye curves give the features the classifier uses. Below: the design, the signal conditioning as built, and what 22 labelled injections on 1 Dec showed.</p>
     <div class="kpis">
-      <div class="kpi oa"><b>14 / 14</b><span>Did dye reach the OA? OA cell alone, leave-one-out</span></div>
-      <div class="kpi"><b>11 / 14</b><span>ICA, OA or both: fused verdict, the only method that finds all three classes</span></div>
-      <div class="kpi ica"><b>7 / 10</b><span>ICA pulses detected with the new filtering (old detector: 2 of the first 9)</span></div>
+      <div class="kpi oa"><b>22 / 22</b><span>Did dye reach the OA? OA cell alone, leave-one-out</span></div>
+      <div class="kpi"><b>18 / 22</b><span>ICA, OA or both: fused verdict, the only method that finds all three classes</span></div>
+      <div class="kpi ica"><b>10 / 13</b><span>ICA pulses detected with the new filtering (old detector: 2 of the first 9)</span></div>
       <div class="kpi"><b>≈ 44 pulses/mL</b><span>Hall K-factor learned from the two pressure sensors</span></div>
     </div>
   </div>
@@ -320,14 +320,14 @@ check: f_OA + f_ICA ≈ 1  (mass balance)</pre>
         <ul>
           <li>It set the threshold at 5σ of the raw baseline. Bubbles and drift in the 5 s baseline inflated σ, so the line sat just above real pulses.</li>
           <li>A single noisy sample could decide detection either way.</li>
-          <li>After the change: <b>7 of 10</b> ICA pulses detected where the cell had light and the dye was aimed at the ICA or both (was 2 of 9), with 1 false detection in 3 OA-aimed trials, a slow low-gain drift.</li>
+          <li>After the change: <b>10 of 13</b> ICA pulses detected where the cell had light and the dye was aimed at the ICA or both (the old detector found 2 of the first 9). There were 2 false detections in 7 OA-aimed trials, both slow drifts in low-gain mode.</li>
         </ul>
       </div>
       <div>
         <h3>Self-diagnosis: gain mode and gating</h3>
         <ul>
           <li><b>Normal</b> (baseline &gt; 0.1 V): the OPT101's 1 MΩ feedback is connected.</li>
-          <li><b>Low gain</b> (5–100 mV): the feedback pin isn't connecting. Still used: the threshold comes from the trial's own noise, so it adapts. The 22:00 trial was low gain and gave the cleanest ICA pulse of the night (peak A 1.8 against a threshold of 0.013). Low gain drifts, so dye amounts are approximate.</li>
+          <li><b>Low gain</b> (5–100 mV): the feedback pin isn't connecting. Still used: the threshold comes from the trial's own noise, so it adapts. The 22:00 and 22:11 trials were low gain and gave two of the cleanest ICA pulses of the night (peak A 1.8 and 0.37). But low gain drifts: both false ICA detections were low-gain cells creeping upward, and dye amounts are approximate.</li>
           <li><b>Dead</b> (&lt; 5 mV, about 25 ADC steps), or baseline σ<sub>A</sub> &gt; 0.05: the cell is gated out of the fusion and the verdict uses the other cell.</li>
         </ul>
       </div>
@@ -338,18 +338,18 @@ check: f_OA + f_ICA ≈ 1  (mass balance)</pre>
       <figure><a class="shot" href="fig/oa_traces_by_aim.png"><img src="fig/oa_traces_by_aim.png" alt="OA cell absorbance for three injections: aimed at the OA and at both give peaks of about 0.12, aimed at the ICA gives a small peak of 0.025"></a>
         <figcaption>The OA cell after filtering, one 0.5 mL injection per catheter position. Aimed at the ICA, only a trace of dye reaches the OA.</figcaption></figure>
       <figure class="wide"><a class="shot" href="fig/ica_detection.png"><img src="fig/ica_detection.png" alt="Grid of ICA cell absorbance traces for every trial with light, each with its dashed detection threshold and the detected pulse shaded"></a>
-        <figcaption>Step 5 on every ICA trace with light: the 1.5 s mean (colour = where the catheter was aimed), its own threshold (dashed) and the detected pulse (shaded). Misses are the "Both" trials at 20:36 and 21:09 and the ICA trial at 20:37.</figcaption></figure>
+        <figcaption>Step 5 on every ICA trace with light: the 1.5 s mean (colour = where the catheter was aimed), its own threshold (dashed) and the detected pulse (shaded). Misses: the "Both" trials at 20:36 and 21:09 and the ICA trial at 20:37. False detections: 21:39 and 22:33, OA-aimed, both low gain and drifting.</figcaption></figure>
     </div>
   </div>
 </section>
 
 <section class="band sec" id="results">
   <div class="wrap">
-    <h2>Results: 14 labelled injections, 1 Dec evening</h2>
-    <p>0.5 mL of straight dye per injection (two at 0.25 mL), catheter aimed at the ICA (6), the OA (3) or both (5). All scores are leave-one-out: each trial is judged with thresholds set from the other 13.</p>
+    <h2>Results: 22 labelled injections, 1 Dec evening</h2>
+    <p>0.5 mL (14 trials) or 0.25 mL (8) of straight dye, catheter aimed at the ICA (9), the OA (7) or both (6). All scores are leave-one-out: each trial is judged with thresholds set from the other 21.</p>
     <div class="figs">
       <figure><a class="shot" href="fig/oa_peak_by_aim.png"><img src="fig/oa_peak_by_aim.png" alt="OA cell peak absorbance by catheter aim on a log scale: all six ICA-aimed trials sit below a threshold of 0.038, all eight others above it"></a>
-        <figcaption>Did dye reach the OA? The OA cell's peak absorbance splits ICA-aimed injections (0.003–0.026) from the rest (0.056–0.38): 14 of 14.</figcaption></figure>
+        <figcaption>Did dye reach the OA? The OA cell's peak absorbance splits ICA-aimed injections (at most 0.026) from the rest (0.057–0.38): 22 of 22, at both doses.</figcaption></figure>
       <div>
         <h3>Decision-level fusion: where did the dye go?</h3>
         <p>Neither cell answers this alone: the OA cell can't see the ICA, and the ICA cell can't see the OA. The fused rule:</p>
@@ -361,21 +361,21 @@ check: f_OA + f_ICA ≈ 1  (mass balance)</pre>
         <div class="scroll"><table class="score">
           <thead><tr><th>Method</th><th>ICA</th><th>Both</th><th>OA</th><th>Total</th></tr></thead>
           <tbody>
-            <tr><td>OA cell only</td><td class="n">6/6</td><td class="n">5/5</td><td class="n">0/3</td><td class="n">11/14</td></tr>
-            <tr><td>ICA cell only</td><td class="n">0/6</td><td class="n">3/5</td><td class="n">2/3</td><td class="n">5/14</td></tr>
-            <tr><td><b>Fused</b></td><td class="n"><b>6/6</b></td><td class="n">3/5</td><td class="n"><b>2/3</b></td><td class="n"><b>11/14</b></td></tr>
+            <tr><td>OA cell only</td><td class="n">9/9</td><td class="n">6/6</td><td class="n">0/7</td><td class="n">15/22</td></tr>
+            <tr><td>ICA cell only</td><td class="n">0/9</td><td class="n">4/6</td><td class="n">5/7</td><td class="n">9/22</td></tr>
+            <tr><td><b>Fused</b></td><td class="n"><b>9/9</b></td><td class="n">4/6</td><td class="n"><b>5/7</b></td><td class="n"><b>18/22</b></td></tr>
           </tbody>
         </table></div>
-        <p>The totals tie, but only the fused rule recognises all three classes. Its errors are two "Both" trials where the ICA cell missed the dye and one OA trial where the low-gain ICA cell drifted upward.</p>
+        <p>Fusion beats the best single cell, 18 against 15, and is the only method that recognises all three classes. Its 4 errors: two "Both" trials where the ICA cell missed the dye, and two OA trials where a low-gain ICA cell drifted upward.</p>
       </div>
       <figure><a class="shot" href="fig/fusion_confusion.png"><img src="fig/fusion_confusion.png" alt="Three confusion matrices: OA cell only, ICA cell only, and fused"></a>
         <figcaption>Confusion matrices for the three methods. Rows: where the catheter was aimed; columns: the prediction.</figcaption></figure>
       <figure><a class="shot" href="fig/flow_mass_balance.png"><img src="fig/flow_mass_balance.png" alt="OA plus ICA flow from the pressure sensors against the inlet Hall rate: a straight line through session 1, most session 2 points inside the 3 sigma band, three far below it flagged"></a>
-        <figcaption>Redundant flow sensors: Q<sub>OA</sub> + Q<sub>ICA</sub> must equal the inlet. Fit on session 1 (K ≈ 44 pulses/mL), tested on session 2: 21:08–21:10 and 22:00 fall outside ±3σ and are flagged. In 21:08–21:10 the OA pressure read only 2–4 mL/min.</figcaption></figure>
+        <figcaption>Redundant flow sensors: Q<sub>OA</sub> + Q<sub>ICA</sub> must equal the inlet. Fit on session 1 (K ≈ 44 pulses/mL), tested on the 16 later trials: 8 fall outside ±3σ and are flagged. In 21:08–21:10 the OA pressure read only 2–4 mL/min. Most later flags used a pump-off zero taken over an hour earlier (and 22:30 had none), so zero drift is the likeliest cause: re-zero every session.</figcaption></figure>
     </div>
     <h3>Limitations, honestly</h3>
     <ul>
-      <li><b>14 trials</b>, 3 of them OA-aimed. The scores are a demonstration, not a validated accuracy.</li>
+      <li><b>22 trials</b> in one evening (9 ICA, 6 both, 7 OA). The scores are a demonstration, not a validated accuracy.</li>
       <li><b>The ICA cell</b> is the weak link: bubbles, an unreliable feedback-pin connection (low-gain mode) and drift. Dye amounts from it are approximate.</li>
       <li><b>The calibration</b> has no standards below 6.7% dye, where every injection peak sits, and both cells changed brightness after it.</li>
       <li><b>The ICA pressure sensor</b> borrows the OA sensor's slope; flows varied 2–118 mL/min between trials, so dye volumes (flow × ∫c dt) aren't reported as results.</li>
