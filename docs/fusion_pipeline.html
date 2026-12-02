@@ -389,7 +389,7 @@ check: f_OA + f_ICA ≈ 1  if the other outlets branch off
     </table></div>
     <p class="cap">Filtered means the chain each signal gets in the analysis. Optical cells: 0.1 s median, 2 s median, 0.5 s mean, in absorbance. Pressure: 1 s mean, converted at 479 mL/min per V (the same sensor model on both branches). Hall: 1 s count window at 46 pulses/mL.</p>
     <div class="figs">
-      <figure class="wide"><a class="shot" href="fig/steady_state_noise.png"><img src="fig/steady_state_noise.png" alt="Five stacked traces over 60 s, raw and filtered: OA cell flat with bubble spikes, ICA cell drifting with square bubble steps, both pressure sensors with plus or minus 50 mL/min ripple reduced to a flat line, Hall with counting noise. Right: flow spectra peaking at 5 to 8 Hz and 15 Hz, and Allan deviation curves for both cells."></a>
+      <figure class="wide"><a class="shot" href="fig/steady_state_noise.png"><img src="fig/steady_state_noise.png" alt="Five stacked traces over 60 s, raw and filtered: OA cell flat with bubble spikes, ICA cell drifting with square bubble steps, both pressure sensors with plus or minus 50 mL/min ripple reduced to a flat line, Hall with counting noise. Right: flow spectra peaking at 5 to 8 Hz and 15 Hz (aliases of the pump ripple), and Allan deviation curves for both cells."></a>
         <figcaption>The 60 s steady-state trial. Left: each signal raw (light) and filtered (dark). Right: spectra of the three flow signals, and the Allan deviation of the two optical cells.</figcaption></figure>
     </div>
 
@@ -425,9 +425,9 @@ check: f_OA + f_ICA ≈ 1  if the other outlets branch off
     <div class="two">
       <div>
         <ul>
-          <li><b>Pump pulsation, 5–8 Hz:</b> both pressure sensors show a broad band here about 30 dB above the floor. It's the peristaltic pump's beat, seen on both branches at once.</li>
-          <li><b>A second line near 15 Hz,</b> strongest on the ICA sensor (15.3 Hz). It could be a harmonic of the pump, or an alias. Each channel is sampled at 37 Hz, so anything above 18.5 Hz folds back below it: a component at 21.7 Hz would appear at 37 − 21.7 = 15.3 Hz.</li>
-          <li><b>Nothing removes frequencies above 18.5 Hz before sampling.</b> The ADS1115 converts each channel for 4 ms (at 250 samples/s) and then moves on to the next, so its own digital filter only removes content well above 100 Hz. Telling a harmonic from an alias needs a faster recording of one channel.</li>
+          <li><b>The pump shows up at 5–8 Hz and 15 Hz at 37 Hz sampling,</b> on both pressure sensors, about 30 dB above the floor.</li>
+          <li><b>Both are aliases.</b> A fast recording of one input at a time (152 Hz) shows the pump's real ripple at about 22–23 Hz, with a harmonic at about 44–47 Hz and almost nothing below 18.5 Hz. Sampled at 37 Hz, the fundamental folds to 37 − 22 ≈ 15 Hz and the harmonic to 44 − 37 ≈ 7 Hz. The wobble in pump speed that broadens the 5–8 Hz band also splits the 15 Hz line (15.1 and 15.6 Hz), as folding predicts.</li>
+          <li><b>Nothing removes frequencies above 18.5 Hz before sampling.</b> The ADS1115 converts each channel for 4 ms (at 250 samples/s) and then moves on to the next, so its own digital filter only acts well above 100 Hz. The ICA sensor has a weak real component near 15 Hz too, about 20 dB under the aliased pump line.</li>
         </ul>
       </div>
       <div>
@@ -438,6 +438,8 @@ check: f_OA + f_ICA ≈ 1  if the other outlets branch off
         </ul>
       </div>
     </div>
+    <figure class="wide"><a class="shot" href="fig/fast_sampling_psd.png"><img src="fig/fast_sampling_psd.png" alt="Three spectra recorded at 152 Hz with the same data thinned to 37 Hz dashed on top. OA cell: flat, no lines. OA and ICA pressure: real peaks at about 23 and 47 Hz and almost nothing below 18 Hz, while the thinned versions show large false peaks at about 10 and 14 Hz."></a>
+      <figcaption>The alias test (2 Dec, pump at 100 PWM). Solid: each input recorded alone at 152 Hz. Dashed: the same data thinned to the 37 Hz logging rate. The pressure peaks below 18.5 Hz exist only in the thinned version: they are the pump's 23 and 47 Hz ripple folded down. The optical cell has no pump content at all.</figcaption></figure>
 
     <h3>4 · Allan deviation and resolution: how much averaging helps</h3>
     <div class="two">
@@ -474,7 +476,7 @@ check: f_OA + f_ICA ≈ 1  if the other outlets branch off
         <tr><td data-l="Filter"><b>2 s running median</b></td><td data-l="Window" class="n">75 samples</td><td data-l="Cutoff" class="n">0.29 Hz</td><td data-l="Removes">Bubbles (brighter for under 1 s)</td><td data-l="Why">A median removes features shorter than half its window, so 2 s takes out anything under 1 s. Dye pulses last 5–20 s and pass, with their edges kept sharp. A 2 s mean would smear each bubble into the pulse instead.</td></tr>
         <tr><td data-l="Filter"><b>0.5 s centred mean</b></td><td data-l="Window" class="n">19 samples</td><td data-l="Cutoff" class="n">0.86 Hz</td><td data-l="Removes">Remaining Gaussian noise</td><td data-l="Why">The noise is now Gaussian, and a mean is optimal for it. 0.5 s sits on the white-noise part of the Allan curve, so it helps without averaging drift in.</td></tr>
         <tr><td data-l="Filter"><b>1.5 s mean, detection only</b></td><td data-l="Window" class="n">57 samples</td><td data-l="Cutoff" class="n">0.29 Hz</td><td data-l="Removes">Noise in the yes/no decision</td><td data-l="Why">Near the Allan minimum, about 1 s. The detector only needs "is something there", not the shape, so it can average harder. It isn't used for the dye amount.</td></tr>
-        <tr><td data-l="Filter"><b>1 s centred mean, pressure</b></td><td data-l="Window" class="n">37 samples</td><td data-l="Cutoff" class="n">0.44 Hz</td><td data-l="Removes">Pump pulsation, 5–8 Hz</td><td data-l="Why">One second spans several whole pump cycles. A boxcar has nulls at multiples of 1/window = 1 Hz and ≥ 25 dB loss over 5–8 Hz, so the pulsation averages out.</td></tr>
+        <tr><td data-l="Filter"><b>1 s centred mean, pressure</b></td><td data-l="Window" class="n">37 samples</td><td data-l="Cutoff" class="n">0.44 Hz</td><td data-l="Removes">Pump pulsation (aliased to 5–15 Hz)</td><td data-l="Why">One second spans several whole pump cycles. A boxcar has nulls at multiples of 1/window = 1 Hz and ≥ 25 dB loss over 5–8 Hz, so the pulsation averages out.</td></tr>
         <tr><td data-l="Filter"><b>Hall: 1 s count window</b></td><td data-l="Window" class="n">1 s</td><td data-l="Cutoff" class="n">0.44 Hz</td><td data-l="Removes">±1-pulse counting error</td><td data-l="Why">Counting for 1 s is the same as a 1 s mean of the rate: ±1 pulse in about 105.</td></tr>
         <tr><td data-l="Filter"><b>Optical chain</b> (first three)</td><td data-l="Window" class="n">—</td><td data-l="Cutoff" class="n"><b>0.28 Hz</b></td><td data-l="Removes">≥ 40 dB over 5–8 Hz</td><td data-l="Why">Passes 98% at 0.1 Hz, the dye band.</td></tr>
       </tbody>
@@ -524,7 +526,7 @@ check: f_OA + f_ICA ≈ 1  if the other outlets branch off
     <ul>
       <li><b>ICA bubbles:</b> two-state, 1–2 s long and overlapping the dye band. They're detected (the bubbly-baseline flag) and handled by gating and a per-trial threshold, not filtered. The real fix is debubbling the cell.</li>
       <li><b>Drift:</b> −0.003 A/min on the OA cell and −0.033 A/min on the ICA cell. A 5 s baseline and a straight-line fit through it keep it out of detection. Over a longer recording it would need re-zeroing.</li>
-      <li><b>Possible aliasing:</b> nothing filters the signals before they're sampled. Logging one channel faster (or adding an RC low-pass at about 10 Hz in front of the ADC) would settle whether the 15 Hz line is real.</li>
+      <li><b>Aliasing (confirmed):</b> the pump ripple at 22–23 Hz and its harmonic fold into 5–15 Hz. The digital filters still remove them there (the 1 s mean is 25 dB or more down at those frequencies), so today's results stand. But a pump speed whose ripple or harmonic sits near a multiple of 37 Hz (a fundamental near 18.5 Hz, for example) would fold to almost 0 Hz and look like a slow flow change that no digital filter can separate. The fix is an analog RC low-pass at about 5–10 Hz in front of the ADC, or sampling faster and averaging before thinning.</li>
       <li><b>Flow calibration, not noise, limits the flow sensors.</b> All three are precise to about 1.7 mL/min over 1 s, against a calibration scatter of 16 mL/min. More filtering can't help; a fresh calibration and a zero every session can.</li>
     </ul>
   </div>
