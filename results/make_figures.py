@@ -280,3 +280,92 @@ if big:
               f"flow bump z {z:.1f} (+{d:.1f} mL/min at {tb:.1f} s)")
     sm = [flow_bump(t)[0] for t in trials]
     print(f"small catheter flow bumps: median z {statistics.median(sm):.1f}, max {max(sm):.1f}")
+
+
+# ---- 7. good surgeon / bad surgeon ----
+# A good injection reaches the OA and spills no more into the ICA than a set limit. The limit is
+# a policy a surgeon would set; here it is the spill seen in the 22:36 OA injection (the one
+# OA-aimed trial with a clear, real ICA spill and a healthy ICA cell).
+SPILL_REF = "2236"
+
+
+def polyfit(x, y, deg):
+    n = deg + 1
+    A = [[sum(xi ** (i + j) for xi in x) for j in range(n)] for i in range(n)]
+    b = [sum((xi ** i) * yi for xi, yi in zip(x, y)) for i in range(n)]
+    for i in range(n):
+        p = max(range(i, n), key=lambda r: abs(A[r][i]))
+        A[i], A[p], b[i], b[p] = A[p], A[i], b[p], b[i]
+        for r in range(n):
+            if r != i:
+                f = A[r][i] / A[i][i]
+                A[r] = [a - f * c for a, c in zip(A[r], A[i])]
+                b[r] -= f * b[i]
+    return [b[i] / A[i][i] for i in range(n)]
+
+
+def ica_spill(tr):
+    """ICA absorbance at the bolus with the slow drift removed: a quadratic drift fitted away
+    from the bolus window, then the largest residual within ±4 s of the bolus. Bolus time is
+    the OA's first-pass peak if dye reached the OA, else the ICA pulse, else 12 s."""
+    t, o, c = tr["t"], tr["OA"], tr["ICA"]
+    if peak(o) > thr_all:
+        tb = t[o["peak_index"]]
+    elif c["detected"]:
+        tb = t[c["peak_index"]]
+    else:
+        tb = 12.0
+    out = [i for i in range(len(t)) if t[i] < tb - 6 or t[i] > tb + 12]
+    co = polyfit([t[i] / 60 for i in out], [c["A_detect"][i] for i in out], 2)
+    r = [c["A_detect"][i] - sum(k * (t[i] / 60) ** n for n, k in enumerate(co)) for i in range(len(t))]
+    return max(r[i] for i in range(len(t)) if tb - 4 <= t[i] <= tb + 4)
+
+
+def surgeon(tr, limit):
+    if peak(tr["OA"]) <= thr_all:
+        return "bad", "missed the OA"
+    if tr["ICA"]["gain_mode"] != "normal":
+        return "unverified", "ICA monitor unreliable"
+    return ("good", "spill within limit") if ica_spill(tr) <= limit else ("bad", "ICA spill")
+
+
+spills = {t["time"]: ica_spill(t) for t in trials}
+LIMIT = spills[SPILL_REF]
+fig, ax = plt.subplots(figsize=(10.5, 5.6), dpi=150)
+ax.fill_between([thr_all, 0.6], [-0.02, -0.02], [LIMIT, LIMIT], color="#dff2e3", zorder=0)
+ax.axvline(thr_all, color="#b03a2e", ls="--", lw=1.2)
+ax.axhline(LIMIT, color="#b03a2e", ls="--", lw=1.2)
+YMIN = -0.02
+for tr in trials:
+    v, why = surgeon(tr, LIMIT)
+    x = max(peak(tr["OA"]), 0.0012)
+    y = max(spills[tr["time"]], YMIN * 0.9)
+    hollow = tr["ICA"]["gain_mode"] != "normal"
+    ax.scatter(x, y, s=80, facecolor="white" if hollow else COL[tr["aim"]], edgecolor=COL[tr["aim"]],
+               linewidth=2, zorder=3)
+ax.set_xscale("log")
+ax.set_yscale("symlog", linthresh=0.02)
+ax.set_xlim(0.001, 0.6)
+ax.set_ylim(YMIN, 3)
+ax.text(0.0011, LIMIT * 1.15, f"ICA spill limit {LIMIT:.3f}: the 22:36 OA injection (surgeon-set)", ha="left",
+        va="bottom", fontsize=8.5, color="#b03a2e")
+ax.text(thr_all * 1.06, 2.2, f"dye reached the OA\n(A > {thr_all:.3f})", ha="left", va="top", fontsize=8.5,
+        color="#b03a2e")
+ax.text(0.55, -0.014, "GOOD", ha="right", va="center", fontsize=12, fontweight="bold", color="#2a7d3c")
+ax.text(0.0011, -0.014, "BAD: missed the OA", ha="left", va="center", fontsize=10, fontweight="bold", color="#b03a2e")
+ax.text(0.55, 0.45, "BAD: ICA spill", ha="right", va="center", fontsize=10, fontweight="bold", color="#b03a2e")
+for aim in ("ICA", "Both", "OA"):
+    ax.scatter([], [], s=60, color=COL[aim], label=f"aimed at {aim}")
+ax.scatter([], [], s=60, facecolor="white", edgecolor="#555", linewidth=2, label="ICA cell unreliable (unverified)")
+ax.legend(fontsize=8, loc="upper left", bbox_to_anchor=(1.01, 1), frameon=False)
+ax.set_xlabel("Dye delivered to the target: OA cell peak absorbance")
+ax.set_ylabel("Spill into the ICA: drift-corrected ICA absorbance")
+ax.set_title("Good surgeon / bad surgeon: on target, with ICA spill under the surgeon's limit", fontsize=11)
+fig.tight_layout()
+fig.savefig(HERE / "surgeon_map.png")
+tally = {}
+for tr in trials:
+    v, why = surgeon(tr, LIMIT)
+    tally.setdefault((tr["aim"], v), []).append(tr["time"])
+    print(f"surgeon {tr['time']} aimed {tr['aim']:4s}: {v:10s} ({why}), spill {spills[tr['time']]:+.4f}")
+print("surgeon tally:", {k: len(v) for k, v in sorted(tally.items())}, "limit", round(LIMIT, 4))

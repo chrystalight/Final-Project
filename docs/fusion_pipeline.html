@@ -354,8 +354,8 @@ check: f_OA + f_ICA ≈ 1  if the other outlets branch off
     <h2>Results: 22 small-catheter injections, 1 Dec evening</h2>
     <p>0.5 mL (14 trials) or 0.25 mL (8) of straight dye through the small catheter, aimed at the ICA (9), the OA (7) or both (6). All scores are leave-one-out: each trial is judged with thresholds set from the other 21. Four later injections with a larger catheter are compared separately below.</p>
     <div class="figs">
-      <figure><a class="shot" href="fig/oa_peak_by_aim.png"><img src="fig/oa_peak_by_aim.png" alt="OA cell peak absorbance by catheter aim on a log scale: all six ICA-aimed trials sit below a threshold of 0.038, all eight others above it"></a>
-        <figcaption>Did dye reach the OA? The OA cell's peak absorbance splits ICA-aimed injections (at most 0.026) from the rest (0.057–0.38): 22 of 22, at both doses.</figcaption></figure>
+      <figure><a class="shot" href="fig/oa_peak_by_aim.png"><img src="fig/oa_peak_by_aim.png" alt="OA cell peak absorbance by catheter aim on a log scale: all nine ICA-aimed trials sit below a threshold of 0.036, all thirteen others above it"></a>
+        <figcaption>Did dye reach the OA? The OA cell's peak absorbance splits ICA-aimed injections (at most 0.024) from the rest (0.056–0.38): 22 of 22, at both doses. Threshold 0.036.</figcaption></figure>
       <div>
         <h3>Decision-level fusion: where did the dye go?</h3>
         <p>Neither cell answers this alone: the OA cell can't see the ICA, and the ICA cell can't see the OA. The fused rule:</p>
@@ -390,6 +390,27 @@ check: f_OA + f_ICA ≈ 1  if the other outlets branch off
           <li>A larger catheter could plausibly divert dye from the OA by obstructing its origin, but these trials can't separate that from the gain fault. The four are kept out of the classifier.</li>
           <li><b>The flow transient is not settled.</b> One large-catheter trial (22:52) showed a +11 mL/min ICA flow rise about 1 s before the dye arrived, but small-catheter trials show bumps of similar size (up to 5.6× noise). In 23:01 both branch flows jumped by 25 mL/min and stayed there while the inlet Hall rate didn't change, which points to the catheter moving or a pressure change, not the bolus itself.</li>
         </ul>
+      </div>
+    </div>
+    <h3 id="surgeon">Good surgeon / bad surgeon</h3>
+    <div class="two">
+      <figure><a class="shot" href="fig/surgeon_map.png"><img src="fig/surgeon_map.png" alt="Decision map: OA cell peak absorbance across, drift-corrected ICA spill up. The good region is right of the OA threshold and below the spill limit; ICA-aimed injections sit left, two Both injections and three unverified OA injections sit above the limit"></a>
+        <figcaption>Each injection placed by dye delivered to the target (across) and spill into the ICA (up). Good = right of the OA threshold and under the spill limit. Hollow = ICA cell unreliable, so the spill can't be certified.</figcaption></figure>
+      <div>
+        <p>The clinical question: did the drug reach the OA without too much reflux into the ICA? An injection is <b>good</b> if the OA cell saw dye (A &gt; 0.036) <b>and</b> the ICA spill is no more than a limit. The limit is a policy a surgeon would set; here it is the spill seen in the 22:36 OA injection (A = 0.016), the one OA-aimed trial with a real, clean ICA spill.</p>
+        <ul>
+          <li><b>Spill</b> = ICA absorbance at the moment of the bolus, with the slow drift removed (quadratic fitted away from the bolus window). Without that, drift hides small spills, as at 22:36.</li>
+          <li><b>Unverified:</b> if the ICA cell is in low-gain mode or dead, the spill can't be trusted, so the injection isn't certified either way.</li>
+        </ul>
+        <div class="scroll"><table class="score">
+          <thead><tr><th>Catheter aimed at</th><th>Good</th><th>Bad</th><th>Unverified</th></tr></thead>
+          <tbody>
+            <tr><td>ICA (9)</td><td class="n">0</td><td class="n"><b>9</b> (missed the OA)</td><td class="n">0</td></tr>
+            <tr><td>OA (7)</td><td class="n"><b>4</b></td><td class="n">0</td><td class="n">3 (low-gain ICA cell)</td></tr>
+            <tr><td>Both (6)</td><td class="n">4</td><td class="n"><b>2</b> (ICA spill)</td><td class="n">0</td></tr>
+          </tbody>
+        </table></div>
+        <p>Every ICA-aimed injection is caught, and no OA-aimed injection with a working ICA cell is wrongly failed. The weak spot is "Both": four were passed as good because the ICA cell saw little dye (20:36, 21:08–21:10). Either the ICA cell missed the spill, or those injections really sent little to the ICA; the data can't tell which. The limit is set from a single trial, so it is a demonstration of the policy, not a validated threshold.</p>
       </div>
     </div>
     <h3>Limitations, honestly</h3>
