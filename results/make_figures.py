@@ -41,7 +41,12 @@ def load(f):
             "t": t, "inp": inp, **res}
 
 
-trials = [load(f) for f in sorted(glob.glob(str(HERE.parent / "injection_data" / "*aim-*[0-9].csv")))]
+all_trials = [load(f) for f in sorted(glob.glob(str(HERE.parent / "injection_data" / "*aim-*[0-9].csv")))]
+# From 22:50 on 1 Dec the injections used the large catheter (not recorded in the files).
+# The classification uses the small-catheter set; the large catheter is compared separately.
+BIG_FROM = "2250"
+trials = [t for t in all_trials if t["time"] < BIG_FROM]
+big = [t for t in all_trials if t["time"] >= BIG_FROM]
 
 
 def peak(r):
@@ -232,3 +237,46 @@ fig.suptitle("Where did the dye go? Three classes, leave-one-out", fontsize=13)
 fig.tight_layout(rect=(0, 0, 1, 0.92))
 fig.savefig(HERE / "fusion_confusion.png")
 print("3-class:", scores)
+
+
+# ---- 6. catheter size: where "Both" injections went, and the injection flow transient ----
+def flow_bump(tr):
+    """Largest rise of the 1 s mean branch flow in 4-15 s over the baseline, in units of
+    the quiet-tail noise; returns (z, mL/min, time, column)."""
+    t, inp = tr["t"], tr["inp"]
+    rate = (len(t) - 1) / (t[-1] - t[0])
+    best = None
+    for col in ("ads_A2_V", "ads_A3_V"):
+        q = [fc.slope * v for v in ia.moving_average(inp[col], round(rate))]
+        base = statistics.median(q[i] for i in range(len(t)) if 0.5 < t[i] < 5)
+        tail = [q[i] for i in range(len(t)) if t[i] > t[-1] - 12]
+        sd = 1.4826 * statistics.median(abs(x - statistics.median(tail)) for x in tail)
+        i = max((i for i in range(len(t)) if 4 <= t[i] < 15), key=lambda i: q[i])
+        cand = ((q[i] - base) / sd, q[i] - base, t[i], col)
+        best = cand if best is None or cand[0] > best[0] else best
+    return best
+
+
+if big:
+    fig, ax = plt.subplots(figsize=(6.5, 4.6), dpi=150)
+    groups = [("Small catheter", [t for t in trials if t["aim"] == "Both"]), ("Large catheter", big)]
+    for k, (name, g) in enumerate(groups):
+        v = [peak(t["OA"]) for t in g]
+        xs = [k + (j - (len(v) - 1) / 2) * 0.09 for j in range(len(v))]
+        ax.scatter(xs, v, s=70, color=COL["Both"] if k == 0 else "#7a4a1e", edgecolor="k", zorder=3)
+    ax.axhline(thr_all, color="#b03a2e", ls="--", lw=1.2)
+    ax.text(1.45, thr_all * 1.08, f"OA threshold {thr_all:.3f}", color="#b03a2e", ha="right", fontsize=8)
+    ax.set_yscale("log")
+    ax.set_xticks([0, 1], [f"{n}" + chr(10) + f"(n={len(g)})" for n, g in groups])
+    ax.set_xlim(-0.6, 1.6)
+    ax.set_ylabel("Peak absorbance in the OA cell")
+    ax.set_title('Catheter aimed at "both": dye reaching the OA', fontsize=11)
+    ax.grid(axis="y", which="both", alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(HERE / "catheter_size.png")
+    for tr in big:
+        z, d, tb, col = flow_bump(tr)
+        print(f"large catheter {tr['time']}: OA peak {peak(tr['OA']):.3f}, ICA detected {tr['ICA']['detected']}, "
+              f"flow bump z {z:.1f} (+{d:.1f} mL/min at {tb:.1f} s)")
+    sm = [flow_bump(t)[0] for t in trials]
+    print(f"small catheter flow bumps: median z {statistics.median(sm):.1f}, max {max(sm):.1f}")
