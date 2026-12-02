@@ -44,7 +44,7 @@ FLOW_SUMMARY_STEM = "flow_calibration_summary"
 # Filter settings, shared with the live display in injection_gui.py.
 MEDIAN_S = 0.1   # running median: removes spikes (bubbles) shorter than about half of this
 BUBBLE_S = 2.0   # bubbles: brighter than the 2 s running median by more than BUBBLE_FRAC ...
-BUBBLE_FRAC = 0.03  # ... (and 5 robust sigma) are cut out and bridged by a straight line
+BUBBLE_FRAC = 0.10  # ... (and 5 robust sigma) are cut out and bridged by a straight line
 SMOOTH_S = 0.5   # then a running mean: smooths noise without shifting the pulse in time
 DETECT_S = 1.5   # detection looks at a 1.5 s running mean of the absorbance (pulses last seconds)
 LOW_GAIN_V = 0.1   # an OPT101 baseline under this means its 1 MOhm feedback isn't connected (low gain)
