@@ -53,19 +53,36 @@ code{font:14px "Red Hat Mono",monospace}
 .note{border-left:3px solid var(--oa);padding:.2em 0 .2em 14px;margin:1em 0}
 .panel{background:var(--panel);border:1px solid var(--rule);border-radius:12px;padding:16px 18px}
 .sec{border-top:1px solid var(--rule)}
-.ok{color:light-dark(#1b7f3b,#5fd38a);font-weight:600}.bad{color:var(--oa);font-weight:600}
+.ok{color:light-dark(#1b7f3b,#5fd38a);font-weight:600}
+figure{margin:0}
+.shot{background:#fff;border:1px solid var(--rule);border-radius:10px;padding:6px;display:block}
+.shot img{display:block;width:100%;height:auto}
+figcaption{color:var(--mute);font-size:14px;margin-top:.5em;max-width:72ch}
+.figs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin-top:20px}
+@media(max-width:860px){.figs{grid-template-columns:1fr}}
+.wide{grid-column:1/-1}
+.chain{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:0;margin:18px 0 6px;counter-reset:c}
+@media(max-width:1000px){.chain{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}}
+@media(max-width:600px){.chain{grid-template-columns:1fr}}
+.ch{background:var(--panel);border:1px solid var(--rule);padding:12px 14px;position:relative}
+@media(min-width:1001px){.ch{border-right-width:0}.ch:first-child{border-radius:10px 0 0 10px}.ch:last-child{border-radius:0 10px 10px 0;border-right-width:1px}.ch+.ch::before{content:"";position:absolute;left:-1px;top:50%;width:10px;height:10px;border-top:2px solid var(--sh);border-right:2px solid var(--sh);transform:translate(-55%,-50%) rotate(45deg);background:var(--panel)}}
+@media(max-width:1000px){.ch{border-radius:10px}}
+.ch b{font-family:"Red Hat Display",sans-serif;font-size:17px;display:block;margin-bottom:4px}
+.ch p{margin:0;font-size:14px;line-height:1.45}
+.ch .v{display:block;font:500 13px "Red Hat Mono",monospace;color:var(--mute);margin-top:6px}
+.score td.n b{font-size:17px}.bad{color:var(--oa);font-weight:600}
 @media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0}.stack td::before{content:attr(data-l);color:var(--mute);font-weight:600;flex:none}}
 </style>
 
 <header class="band top">
   <div class="wrap">
     <h1>SimOne sensor fusion pipeline</h1>
-    <p class="lede">Each branch's flow is measured two ways: a flow sensor, and the dye passing its optical cell. The inlet Hall sensor measures the total. Conservation of mass ties the three together, so one Kalman filter can fuse them, flag the sensor that disagrees, and keep going when one dies. The fused flows plus the two dye curves give the features the classifier uses.</p>
+    <p class="lede">Each branch's flow is measured two ways: a flow sensor, and the dye passing its optical cell. The inlet Hall sensor measures the total. Conservation of mass ties the three together, so one Kalman filter can fuse them, flag the sensor that disagrees, and keep going when one dies. The fused flows plus the two dye curves give the features the classifier uses. Below: the design, the signal conditioning as built, and what 14 labelled injections on 1 Dec showed.</p>
     <div class="kpis">
-      <div class="kpi oa"><b>27 mL/min</b><span>OA flow from the pressure sensor, 12:28 run</span></div>
-      <div class="kpi ica"><b>29 ± 4.5 mL/min</b><span>ICA flow from the dye alone (all 0.5 mL went to the ICA, 12:28)</span></div>
-      <div class="kpi"><b>122 pulses/s</b><span>Inlet Hall rate in both runs; 0 within 5 s of the pump stopping</span></div>
-      <div class="kpi oa"><b>≈ 5%</b><span>Dye that reached the OA in the 12:30 "half and half" run</span></div>
+      <div class="kpi oa"><b>14 / 14</b><span>Did dye reach the OA? OA cell alone, leave-one-out</span></div>
+      <div class="kpi"><b>11 / 14</b><span>ICA, OA or both: fused verdict, the only method that finds all three classes</span></div>
+      <div class="kpi ica"><b>7 / 10</b><span>ICA pulses detected with the new filtering (old detector: 2 of the first 9)</span></div>
+      <div class="kpi"><b>≈ 44 pulses/mL</b><span>Hall K-factor learned from the two pressure sensors</span></div>
     </div>
   </div>
 </header>
@@ -99,7 +116,7 @@ code{font:14px "Red Hat Mono",monospace}
         <rect x="32" y="286" width="146" height="66" rx="4" fill="var(--water)"/>
         <path d="M152 250V322" stroke="var(--ink)" stroke-width="3"/><circle cx="152" cy="326" r="6" fill="var(--oa)"/>
         <text x="40" y="340">Tank</text>
-        <text x="196" y="300">Temperature (Mega pin)</text>
+        <text x="196" y="300">DS18B20 · pin 39 (not answering yet)</text>
         <!-- pump -->
         <circle cx="100" cy="160" r="26" fill="var(--bg)" stroke="var(--sh)" stroke-width="3"/>
         <path d="M88 148l26 12-26 12z" fill="var(--sh)"/>
@@ -127,8 +144,8 @@ code{font:14px "Red Hat Mono",monospace}
         <!-- ICA branch sensors -->
         <text class="lab ica" x="486" y="276" fill="var(--ica)">Internal carotid (ICA)</text>
         <rect x="572" y="222" width="76" height="36" rx="6" fill="var(--bg)" stroke="var(--ica)" stroke-width="2.5"/>
-        <text x="590" y="246">Q</text>
-        <text x="562" y="210">Flow (new) · A3</text>
+        <text x="590" y="246">ΔP</text>
+        <text x="562" y="210">Pressure · A3</text>
         <rect x="742" y="218" width="46" height="44" rx="4" fill="var(--water)" stroke="var(--ink)" stroke-width="2"/>
         <circle cx="730" cy="240" r="7" fill="#f5c400" stroke="var(--ink)" stroke-width="1.5"/>
         <rect x="794" y="232" width="12" height="16" fill="var(--ink)"/>
@@ -137,12 +154,12 @@ code{font:14px "Red Hat Mono",monospace}
         <text x="560" y="362" fill="var(--mute)">Both branches return to the tank</text>
       </svg>
     </div></div>
-    <p class="cap">Inputs as wired for the 1 Dec runs. Assumptions to check: the new ICA flow sensor is the same laminar ΔP type as the OA one, on ADS A3, and the temperature sensor is analog, on a Mega analog pin, which the v4 firmware already reads (input 10 + pin number). Tell me if either is different.</p>
+    <p class="cap">Fixed wiring: ADS1115 A0 = ICA cell, A1 = OA cell, A2 = OA pressure, A3 = ICA pressure (same model as the OA one). Hall on pin 2, DS18B20 on pin 39 with a 4.7 kΩ pull-up.</p>
 
     <div class="stages">
       <div class="st"><small>Arduino · L5</small><b>Acquire</b><p>One <code>M</code> command, every input in one timed pass, ≈ 38 Hz each</p></div>
       <div class="st"><small>Per sensor · L4</small><b>Calibrate</b><p>Inverse transfer functions: volts to absorbance, concentration and mL/min, each with its S</p></div>
-      <div class="st"><small>Live and offline · L7</small><b>Condition</b><p>Median for spikes and bubbles, then Kalman (live) or a centred mean (offline)</p></div>
+      <div class="st"><small>Live and offline · L7</small><b>Condition</b><p>Median, bubble removal, 0.5 s mean; gain-mode and recirculation checks</p></div>
       <div class="st"><small>Signal level · L9</small><b>Fuse flows</b><p>Three flow readings, one mass-balance constraint, one Kalman filter</p></div>
       <div class="st"><small>Feature level · L9</small><b>Fuse dye</b><p>Fused flows × dye curves = where each injection went</p></div>
       <div class="st"><small>Decision · L8</small><b>Classify</b><p>Rule baseline first, then KNN on the scaled features</p></div>
@@ -156,12 +173,12 @@ code{font:14px "Red Hat Mono",monospace}
     <div class="scroll"><table class="stack">
       <thead><tr><th>Sensor</th><th>Input</th><th>Measures</th><th>Calibration</th><th>Noise we saw</th><th>Role in the fusion</th></tr></thead>
       <tbody>
-        <tr><td data-l="Sensor"><span class="dot" style="background:var(--ica)"></span>ICA optical cell (OPT101)</td><td data-l="Input">ADS A0</td><td data-l="Measures">Dye concentration in the ICA</td><td data-l="Calibration">A0 dilution curve, piecewise linear to 53% dye; I0 = 3.2 V</td><td data-l="Noise" class="n">σ<sub>A</sub> 0.0007 clean, 0.0245 with a bubble</td><td data-l="Role">Dye arriving in the ICA</td></tr>
-        <tr><td data-l="Sensor"><span class="dot" style="background:var(--oa)"></span>OA optical cell (OPT101)</td><td data-l="Input">ADS A1</td><td data-l="Measures">Dye concentration in the OA</td><td data-l="Calibration">A1 dilution curve; I0 has dropped from 2.10 V to 0.79 V</td><td data-l="Noise" class="n">σ<sub>A</sub> 0.0003</td><td data-l="Role">Dye arriving in the OA</td></tr>
+        <tr><td data-l="Sensor"><span class="dot" style="background:var(--ica)"></span>ICA optical cell (OPT101)</td><td data-l="Input">ADS A0</td><td data-l="Measures">Dye concentration in the ICA</td><td data-l="Calibration">A0 dilution curve, piecewise linear to 53% dye. I0 0.8–1.8 V at normal gain, 10–35 mV in low-gain mode</td><td data-l="Noise" class="n">σ<sub>A</sub> 0.001–0.03; worst with a bubble</td><td data-l="Role">Dye arriving in the ICA</td></tr>
+        <tr><td data-l="Sensor"><span class="dot" style="background:var(--oa)"></span>OA optical cell (OPT101)</td><td data-l="Input">ADS A1</td><td data-l="Measures">Dye concentration in the OA</td><td data-l="Calibration">A1 dilution curve; I0 0.12–0.44 V in the 1 Dec trials</td><td data-l="Noise" class="n">σ<sub>A</sub> 0.0003–0.001 after bubble removal</td><td data-l="Role">Dye arriving in the OA</td></tr>
         <tr><td data-l="Sensor"><span class="dot" style="background:var(--oa)"></span>OA pressure (laminar ΔP)</td><td data-l="Input">ADS A2</td><td data-l="Measures">OA flow</td><td data-l="Calibration">Q = 479·(V − V<sub>0</sub>), R² 0.966, S 16.2 mL/min, V<sub>0</sub> re-zeroed each session</td><td data-l="Noise" class="n">±35 mL/min pump ripple at 12–13 Hz</td><td data-l="Role">Q<sub>OA</sub> measurement</td></tr>
-        <tr><td data-l="Sensor"><span class="dot" style="background:var(--ica)"></span>ICA flow (new)</td><td data-l="Input">ADS A3</td><td data-l="Measures">ICA flow</td><td data-l="Calibration">To do: same 5-level timed collection as the OA</td><td data-l="Noise">Not measured yet</td><td data-l="Role">Q<sub>ICA</sub> measurement</td></tr>
-        <tr><td data-l="Sensor"><span class="dot" style="background:var(--sh)"></span>Inlet Hall flow</td><td data-l="Input">Pin 2 interrupt</td><td data-l="Measures">Total flow</td><td data-l="Calibration">To do: K-factor in pulses/mL. The 12:28 run suggests ≈ 130 pulses/mL</td><td data-l="Noise" class="n">±1 pulse in 122 per second (0.8%)</td><td data-l="Role">Q<sub>OA</sub> + Q<sub>ICA</sub>; pump on/off</td></tr>
-        <tr><td data-l="Sensor"><span class="dot" style="background:var(--sh)"></span>Tank temperature</td><td data-l="Input">Mega analog pin</td><td data-l="Measures">Water temperature</td><td data-l="Calibration">Two points against a reference thermometer</td><td data-l="Noise">Slow; heavy smoothing is fine</td><td data-l="Role">Viscosity correction for both ΔP flows; range check</td></tr>
+        <tr><td data-l="Sensor"><span class="dot" style="background:var(--ica)"></span>ICA pressure (laminar ΔP)</td><td data-l="Input">ADS A3</td><td data-l="Measures">ICA flow</td><td data-l="Calibration">Same model as the OA sensor: the OA slope with its own pump-off zero (provisional)</td><td data-l="Noise" class="n">Ripple σ ≈ 54 mL/min raw, ≈ 2 mL/min after a 1 s mean</td><td data-l="Role">Q<sub>ICA</sub> measurement</td></tr>
+        <tr><td data-l="Sensor"><span class="dot" style="background:var(--sh)"></span>Inlet Hall flow</td><td data-l="Input">Pin 2 interrupt</td><td data-l="Measures">Total flow</td><td data-l="Calibration">Learned from Q<sub>OA</sub> + Q<sub>ICA</sub>: 1.37 mL/min per pulse/s, ≈ 44 pulses/mL</td><td data-l="Noise" class="n">±1 pulse in 122 per second (0.8%)</td><td data-l="Role">Q<sub>OA</sub> + Q<sub>ICA</sub>; pump on/off</td></tr>
+        <tr><td data-l="Sensor"><span class="dot" style="background:var(--sh)"></span>Tank temperature (DS18B20)</td><td data-l="Input">Pin 39, 1-Wire</td><td data-l="Measures">Water temperature</td><td data-l="Calibration">Factory, ±0.5 °C, 0.0625 °C steps</td><td data-l="Noise">Read −127 (no answer) in every run: left out for now</td><td data-l="Role">Viscosity correction for both ΔP flows; range check</td></tr>
       </tbody>
     </table></div>
     <p class="note">The temperature sensor isn't padding. Both pressure sensors measure flow through a laminar restriction, ΔP = R·μ(T)·Q, and water's viscosity falls about 2.3% per °C near room temperature (1.002 mPa·s at 20 °C, 0.890 at 25 °C). A tank that warms 3 °C from the pump makes both flows read about 7% low. This is the course's two-input calibration, V = A(X) + f(T), with a physical model for f.</p>
@@ -201,7 +218,7 @@ code{font:14px "Red Hat Mono",monospace}
       <div class="scroll"><table>
         <thead><tr><th>Signal</th><th>Live (causal)</th><th>Offline (zero-phase)</th></tr></thead>
         <tbody>
-          <tr><td>Optical V</td><td>Median 5 → simplified Kalman, R from baseline σ² (≈ 5 mV)²</td><td>Centred median 0.1 s → centred mean 0.25 s</td></tr>
+          <tr><td>Optical V</td><td>Median 5 → simplified Kalman, R from baseline σ² (≈ 5 mV)²</td><td>Median 0.1 s → bubble removal → centred mean 0.5 s (built; see below)</td></tr>
           <tr><td>Pressure V</td><td>Median 5 → mean over whole pump cycles (1 s ≈ 12 cycles) → flow Kalman</td><td>Centred 1 s mean</td></tr>
           <tr><td>Hall</td><td>Pulses in a sliding 1 s window</td><td>Same, centred</td></tr>
           <tr><td>Temperature</td><td>EMA, τ ≈ 10 s</td><td>Mean over the run</td></tr>
@@ -285,6 +302,88 @@ check: f_OA + f_ICA ≈ 1  (mass balance)</pre>
   </div>
 </section>
 
+<section class="band sec" id="filtering">
+  <div class="wrap">
+    <h2>Conditioning as built: six steps from volts to "dye arrived"</h2>
+    <p>The same chain runs in the GUI after every recording and in <code>results/make_figures.py</code>, so every figure below comes from the code the demo uses.</p>
+    <div class="chain">
+      <div class="ch"><b>1 · Median</b><p>Running median over 0.1 s removes single-sample glitches.</p><span class="v">5 samples at 37 Hz</span></div>
+      <div class="ch"><b>2 · Bubbles out</b><p>A bubble makes the cell briefly <em>brighter</em>. Samples brighter than the 2 s running median by over 3% and 5 robust σ (from the MAD), ±0.2 s, are bridged with a straight line.</p><span class="v">one-sided, so dye is kept</span></div>
+      <div class="ch"><b>3 · Smooth</b><p>Centred 0.5 s running mean. Zero phase, so the pulse doesn't shift in time; pulses last 5–20 s, so its shape survives.</p><span class="v">was 0.25 s</span></div>
+      <div class="ch"><b>4 · Absorbance</b><p>A = log₁₀(I₀/V), I₀ = mean of the first 5 s. A ratio, so LED brightness and gain cancel.</p><span class="v">c = F⁻¹(A), per cell</span></div>
+      <div class="ch"><b>5 · Detect</b><p>A 1.5 s mean of A must stay above 3σ for at least 2 s. σ is measured about a straight line fitted through the baseline, so slow drift doesn't inflate it.</p><span class="v">threshold ≥ 0.002</span></div>
+      <div class="ch"><b>6 · Tail</b><p>If the dye recirculates and never washes out, fit an exponential to the fall from 70% to 35% of the peak and integrate that tail instead (Stewart-Hamilton).</p><span class="v">τ 3–8 s in our runs</span></div>
+    </div>
+    <div class="two" style="margin-top:22px">
+      <div>
+        <h3>Why the old detector missed visible ICA pulses</h3>
+        <ul>
+          <li>It set the threshold at 5σ of the raw baseline. Bubbles and drift in the 5 s baseline inflated σ, so the line sat just above real pulses.</li>
+          <li>A single noisy sample could decide detection either way.</li>
+          <li>After the change: <b>7 of 10</b> ICA pulses detected where the cell had light and the dye was aimed at the ICA or both (was 2 of 9), with 1 false detection in 3 OA-aimed trials, a slow low-gain drift.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Self-diagnosis: gain mode and gating</h3>
+        <ul>
+          <li><b>Normal</b> (baseline &gt; 0.1 V): the OPT101's 1 MΩ feedback is connected.</li>
+          <li><b>Low gain</b> (5–100 mV): the feedback pin isn't connecting. Still used: the threshold comes from the trial's own noise, so it adapts. The 22:00 trial was low gain and gave the cleanest ICA pulse of the night (peak A 1.8 against a threshold of 0.013). Low gain drifts, so dye amounts are approximate.</li>
+          <li><b>Dead</b> (&lt; 5 mV, about 25 ADC steps), or baseline σ<sub>A</sub> &gt; 0.05: the cell is gated out of the fusion and the verdict uses the other cell.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="figs">
+      <figure><a class="shot" href="fig/filtering_before_after.png"><img src="fig/filtering_before_after.png" alt="OA cell absorbance: raw signal with many downward bubble spikes, the old filter which still dips at bubbles, and the new filter which is a clean smooth pulse"></a>
+        <figcaption>Steps 1–3 on the bubbliest OA trace (21:13): 10% of samples were bubbles. The old filter still dipped at each one; the new one is a clean pulse.</figcaption></figure>
+      <figure><a class="shot" href="fig/oa_traces_by_aim.png"><img src="fig/oa_traces_by_aim.png" alt="OA cell absorbance for three injections: aimed at the OA and at both give peaks of about 0.12, aimed at the ICA gives a small peak of 0.025"></a>
+        <figcaption>The OA cell after filtering, one 0.5 mL injection per catheter position. Aimed at the ICA, only a trace of dye reaches the OA.</figcaption></figure>
+      <figure class="wide"><a class="shot" href="fig/ica_detection.png"><img src="fig/ica_detection.png" alt="Grid of ICA cell absorbance traces for every trial with light, each with its dashed detection threshold and the detected pulse shaded"></a>
+        <figcaption>Step 5 on every ICA trace with light: the 1.5 s mean (colour = where the catheter was aimed), its own threshold (dashed) and the detected pulse (shaded). Misses are the "Both" trials at 20:36 and 21:09 and the ICA trial at 20:37.</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section class="band sec" id="results">
+  <div class="wrap">
+    <h2>Results: 14 labelled injections, 1 Dec evening</h2>
+    <p>0.5 mL of straight dye per injection (two at 0.25 mL), catheter aimed at the ICA (6), the OA (3) or both (5). All scores are leave-one-out: each trial is judged with thresholds set from the other 13.</p>
+    <div class="figs">
+      <figure><a class="shot" href="fig/oa_peak_by_aim.png"><img src="fig/oa_peak_by_aim.png" alt="OA cell peak absorbance by catheter aim on a log scale: all six ICA-aimed trials sit below a threshold of 0.038, all eight others above it"></a>
+        <figcaption>Did dye reach the OA? The OA cell's peak absorbance splits ICA-aimed injections (0.003–0.026) from the rest (0.056–0.38): 14 of 14.</figcaption></figure>
+      <div>
+        <h3>Decision-level fusion: where did the dye go?</h3>
+        <p>Neither cell answers this alone: the OA cell can't see the ICA, and the ICA cell can't see the OA. The fused rule:</p>
+        <ol>
+          <li>Gate out a dead or very noisy cell.</li>
+          <li>OA cell saw no dye → <b>ICA</b>. Dye has to go somewhere (conservation of mass).</li>
+          <li>OA saw dye and ICA saw dye → <b>Both</b>; only the OA → <b>OA</b>.</li>
+        </ol>
+        <div class="scroll"><table class="score">
+          <thead><tr><th>Method</th><th>ICA</th><th>Both</th><th>OA</th><th>Total</th></tr></thead>
+          <tbody>
+            <tr><td>OA cell only</td><td class="n">6/6</td><td class="n">5/5</td><td class="n">0/3</td><td class="n">11/14</td></tr>
+            <tr><td>ICA cell only</td><td class="n">0/6</td><td class="n">3/5</td><td class="n">2/3</td><td class="n">5/14</td></tr>
+            <tr><td><b>Fused</b></td><td class="n"><b>6/6</b></td><td class="n">3/5</td><td class="n"><b>2/3</b></td><td class="n"><b>11/14</b></td></tr>
+          </tbody>
+        </table></div>
+        <p>The totals tie, but only the fused rule recognises all three classes. Its errors are two "Both" trials where the ICA cell missed the dye and one OA trial where the low-gain ICA cell drifted upward.</p>
+      </div>
+      <figure><a class="shot" href="fig/fusion_confusion.png"><img src="fig/fusion_confusion.png" alt="Three confusion matrices: OA cell only, ICA cell only, and fused"></a>
+        <figcaption>Confusion matrices for the three methods. Rows: where the catheter was aimed; columns: the prediction.</figcaption></figure>
+      <figure><a class="shot" href="fig/flow_mass_balance.png"><img src="fig/flow_mass_balance.png" alt="OA plus ICA flow from the pressure sensors against the inlet Hall rate: a straight line through session 1, most session 2 points inside the 3 sigma band, three far below it flagged"></a>
+        <figcaption>Redundant flow sensors: Q<sub>OA</sub> + Q<sub>ICA</sub> must equal the inlet. Fit on session 1 (K ≈ 44 pulses/mL), tested on session 2: 21:08–21:10 and 22:00 fall outside ±3σ and are flagged. In 21:08–21:10 the OA pressure read only 2–4 mL/min.</figcaption></figure>
+    </div>
+    <h3>Limitations, honestly</h3>
+    <ul>
+      <li><b>14 trials</b>, 3 of them OA-aimed. The scores are a demonstration, not a validated accuracy.</li>
+      <li><b>The ICA cell</b> is the weak link: bubbles, an unreliable feedback-pin connection (low-gain mode) and drift. Dye amounts from it are approximate.</li>
+      <li><b>The calibration</b> has no standards below 6.7% dye, where every injection peak sits, and both cells changed brightness after it.</li>
+      <li><b>The ICA pressure sensor</b> borrows the OA sensor's slope; flows varied 2–118 mL/min between trials, so dye volumes (flow × ∫c dt) aren't reported as results.</li>
+      <li><b>Recirculating dye</b> tints the tank, lowering each cell's light trial by trial.</li>
+    </ul>
+  </div>
+</section>
+
 <section class="band sec">
   <div class="wrap two">
     <div>
@@ -328,12 +427,13 @@ check: f_OA + f_ICA ≈ 1  (mass balance)</pre>
         <li><b>A status row</b> of fault checks: cell lit, bubble, mass balance, sensor agreement (Kalman z).</li>
         <li><b>After each injection:</b> a bar for f<sub>OA</sub> vs f<sub>ICA</sub> with uncertainty, plus the predicted class.</li>
       </ol>
-      <h3>To do before it works end to end</h3>
+      <h3>Future work</h3>
       <ul>
-        <li>Calibrate the new ICA flow sensor and the Hall sensor together, with timed collection, and log the tank T.</li>
-        <li>Take the bubble out of the ICA cell. Brighten or realign the OA cell (0.79 V now).</li>
-        <li>Record ≥ 5 injections per class for the classifier.</li>
-        <li>Code: the flow Kalman, the temperature input and fault flags in the GUI, and a demo tab with the screen above.</li>
+        <li><b>Optical gain:</b> solder the OPT101 feedback pins (or add an external feedback resistor) so the cells can't drop into low-gain mode; a bubble trap upstream of each cell.</li>
+        <li><b>Calibration:</b> add standards at about 1, 2 and 4% dye; calibrate the ICA pressure sensor and the Hall sensor by timed collection, logging the tank temperature.</li>
+        <li><b>Fusion:</b> the flow Kalman filter and its fault flags live in the GUI; a fourth class feature from arrival timing once the ICA cell is reliable.</li>
+        <li><b>Temperature:</b> get the DS18B20 answering, then add the viscosity correction.</li>
+        <li><b>Data:</b> at least 5 injections per class, with fresh tank water each session.</li>
       </ul>
     </div>
   </div>

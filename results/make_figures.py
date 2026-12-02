@@ -21,7 +21,11 @@ cp = ia.default_calibration_paths()
 fc = ia.load_flow_calibration(ia.default_flow_calibration_paths())
 CAL = {"A0": ia.load_calibration(cp, "A0"), "A1": ia.load_calibration(cp, "A1")}
 CELLS = {"OA": ("ads_A1_V", "A1", "ads_A2_V"), "ICA": ("ads_A0_V", "A0", "ads_A3_V")}
-DARK_V = 0.1  # a cell reading under this at baseline has no light: not usable
+def usable(r):
+    """Gating: a cell is used unless it's too dark (under ~25 ADC steps) or its baseline is
+    too noisy to see a pulse. Low-gain mode (feedback resistor not connected) is still used:
+    the threshold comes from the trial's own noise."""
+    return r["gain_mode"] != "dead" and r["sigma_base_A"] < 0.05
 
 
 def load(f):
@@ -108,7 +112,7 @@ fig.tight_layout()
 fig.savefig(HERE / "filtering_before_after.png")
 
 # ---- 4. ICA cell: every trial with light, with the detection threshold ----
-lit = [t for t in trials if t["ICA"]["I0_V"] > DARK_V]
+lit = [t for t in trials if usable(t["ICA"])]
 cols = 4
 rows = math.ceil(len(lit) / cols)
 fig, axs = plt.subplots(rows, cols, figsize=(14, 3 * rows), dpi=120, squeeze=False)
@@ -121,7 +125,8 @@ for ax, tr in zip(axs.ravel(), lit):
     if r["detected"]:
         ax.axvspan(tr["t"][r["start_index"]], tr["t"][r["end_index"]], color="#f6d7a7", alpha=0.6)
     ax.set_title(f"aimed {tr['aim']}, {tr['time'][:2]}:{tr['time'][2:]}  "
-                 f"{'DETECTED' if r['detected'] else 'not detected'}", fontsize=9)
+                 f"{'DETECTED' if r['detected'] else 'not detected'}"
+                 f"{'  (low gain)' if r['gain_mode'] == 'low' else ''}", fontsize=9)
     ax.set_ylim(min(-0.02, min(r["A_detect"]) * 1.2), max(r["threshold_A"], max(r["A_detect"])) * 1.4)
 for ax in axs.ravel()[len(lit):]:
     ax.axis("off")
@@ -133,12 +138,12 @@ fig.savefig(HERE / "ica_detection.png")
 with open(HERE / "injection_summary.csv", "w", newline="") as f:
     w = csv.writer(f)
     w.writerow(["file", "aim", "injected_mL", "OA_I0_V", "OA_peak_A", "OA_detected", "OA_bubbles",
-                "ICA_I0_V", "ICA_peak_A", "ICA_threshold_A", "ICA_detected", "ICA_cell_lit"])
+                "ICA_I0_V", "ICA_peak_A", "ICA_threshold_A", "ICA_detected", "ICA_gain_mode"])
     for tr in trials:
         o, c = tr["OA"], tr["ICA"]
         w.writerow([tr["file"], tr["aim"], tr["inj"], f"{o['I0_V']:.3f}", f"{peak(o):.4f}", int(o["detected"]),
                     f"{o['bubble_fraction']:.2f}", f"{c['I0_V']:.3f}", f"{peak(c):.4f}",
-                    f"{c['threshold_A']:.4f}", int(c["detected"]), int(c["I0_V"] > DARK_V)])
+                    f"{c['threshold_A']:.4f}", int(c["detected"]), c["gain_mode"]])
 print(f"LOO {correct}/{len(trials)}, threshold {thr_all:.4f}")
 for tr in lit:
     print(tr["aim"], tr["time"], "ICA detected" if tr["ICA"]["detected"] else "ICA missed")
@@ -153,7 +158,7 @@ def fused(i, oa_thr):
     Dye has to go somewhere, so if the OA cell saw none, it went to the ICA."""
     tr = trials[i]
     oa_yes = peak(tr["OA"]) > oa_thr
-    ica_ok = tr["ICA"]["I0_V"] > DARK_V
+    ica_ok = usable(tr["ICA"])
     if not oa_yes:
         return "ICA"
     if ica_ok and tr["ICA"]["detected"]:
@@ -167,7 +172,7 @@ def oa_only(i, oa_thr):
 
 def ica_only(i, _thr):
     tr = trials[i]
-    if tr["ICA"]["I0_V"] <= DARK_V:
+    if not usable(tr["ICA"]):
         return "Both"  # no information: guess the commonest class
     return "Both" if tr["ICA"]["detected"] else "OA"  # can't see the OA
 

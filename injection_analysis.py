@@ -47,6 +47,8 @@ BUBBLE_S = 2.0   # bubbles: brighter than the 2 s running median by more than BU
 BUBBLE_FRAC = 0.03  # ... (and 5 robust sigma) are cut out and bridged by a straight line
 SMOOTH_S = 0.5   # then a running mean: smooths noise without shifting the pulse in time
 DETECT_S = 1.5   # detection looks at a 1.5 s running mean of the absorbance (pulses last seconds)
+LOW_GAIN_V = 0.1   # an OPT101 baseline under this means its 1 MOhm feedback isn't connected (low gain)
+DEAD_V = 0.005     # under this (about 25 ADC steps) the cell is too dark to use at all
 FLOW_SMOOTH_S = 1.0  # running mean on the pressure signal: averages out pump pulsation
 
 
@@ -264,7 +266,8 @@ def remove_bubbles(volts, rate, window_s=BUBBLE_S, frac=BUBBLE_FRAC, k=5.0, pad_
     trend = median_filter(volts, 2 * round(window_s * rate / 2) + 1)
     resid = [v - tr for v, tr in zip(volts, trend)]
     s = max(robust_sigma(resid), 1e-6)
-    bad = [r > max(k * s, frac * tr) for r, tr in zip(resid, trend)]
+    level = statistics.median(volts)  # so a dark stretch (dye at its peak) doesn't shrink the floor to 0
+    bad = [r > max(k * s, frac * max(tr, level)) for r, tr in zip(resid, trend)]
     pad = round(pad_s * rate)
     mask = [False] * n
     for i, b in enumerate(bad):
@@ -354,6 +357,7 @@ def analyze(times, volts, cal, injected_mL=None, flow_mL_min=None, flow_rel_unc=
         "stock_fraction": stock_fraction, "dye_injected_mL": dye_injected,
         "flow_mL_min": flow_mL_min, "detected": False, "warnings": [], "flow_source": None,
         "zero_V": zero_V, "bubble_fraction": bubble_frac,
+        "gain_mode": "dead" if i0 < DEAD_V else "low" if i0 < LOW_GAIN_V else "normal",
     }
     warn = res["warnings"].append
 
@@ -377,6 +381,12 @@ def analyze(times, volts, cal, injected_mL=None, flow_mL_min=None, flow_rel_unc=
         warn(f"Baseline drifted by {base_drift:+.4f} A within the baseline window; "
              "I0 may be off. Let the signal settle before recording.")
 
+    if res["gain_mode"] == "dead":
+        warn(f"The cell reads only {i0 * 1000:.1f} mV at baseline: too dark to use.")
+    elif res["gain_mode"] == "low":
+        warn(f"Low-gain mode: the cell reads {i0 * 1000:.0f} mV at baseline (normally ~1 V), so the "
+             "OPT101's 1 MOhm feedback resistor isn't connected. The detection threshold is set from "
+             "this trial's own noise, so detection still works; the dye amount is approximate.")
     if bubble_frac > 0.05:
         warn(f"{bubble_frac:.0%} of the samples were bubble spikes and were bridged over.")
 
@@ -429,7 +439,20 @@ def analyze(times, volts, cal, injected_mL=None, flow_mL_min=None, flow_rel_unc=
     if start == first:
         warn("Dye was already arriving when the baseline window ended. "
              "Wait longer before injecting, or shorten the baseline.")
-    if end == n - 1:
+
+    # Recirculation: dye reaching the tank comes back round, so the tail may sit above the
+    # baseline for good. The classic indicator-dilution fix (Stewart-Hamilton): fit an
+    # exponential to the first-pass washout, from 70 % down to 35 % of the peak, and
+    # replace everything after that with the fitted tail, c(t_cut) x tau.
+    tail = recirculation_tail(times, frac, peak, end)
+    if tail:
+        end = tail["cut_index"]
+        res.update(tail_tau_s=tail["tau"], tail_cut_index=end, tail_c=tail["c_cut"],
+                   recirculation_level=tail["plateau"])
+        warn(f"Recirculation: the signal settles at {tail['plateau']:.0%} of the peak instead of "
+             f"returning to baseline, so the tail after {times[end]:.1f} s is the exponential fit of "
+             f"the washout (tau = {tail['tau']:.1f} s) instead of the measured signal.")
+    elif end == n - 1:
         warn("The signal never returned to baseline, so the end of the pulse is cut off "
              "and the dye is underestimated. Record for longer.")
 
@@ -438,6 +461,9 @@ def analyze(times, volts, cal, injected_mL=None, flow_mL_min=None, flow_rel_unc=
         dt = times[i + 1] - times[i]
         integral += 0.5 * (frac[i] + frac[i + 1]) * dt
         inv_slope += 0.5 * (1 / cal.slope_at(A[i]) + 1 / cal.slope_at(A[i + 1])) * dt
+    if tail:  # the extrapolated tail: integral of c_cut exp(-(t - t_cut)/tau) dt = c_cut tau
+        integral += tail["c_cut"] * tail["tau"]
+        inv_slope += tail["tau"] / cal.slope_at(A[end])
     above = sum(1 for i in range(start, end + 1) if conv[i][1]) / (end - start + 1)
     if above > 0:
         warn(f"{above:.0%} of the pulse is above the calibrated range (A > {cal.max_A:.3f}), "
@@ -479,6 +505,8 @@ def analyze(times, volts, cal, injected_mL=None, flow_mL_min=None, flow_rel_unc=
         # dye flow rate (mL of dye per s) = Q(t) c(t); its integral is the dye volume
         flux = [qi / 60 * ci for qi, ci in zip(q, frac)]
         vol = sum(0.5 * (flux[i] + flux[i + 1]) * (times[i + 1] - times[i]) for i in range(start, end))
+        if tail:
+            vol += q[end] / 60 * tail["c_cut"] * tail["tau"]
         res.update(dye_flux=flux, dye_mL=vol, sd_dye_mL=abs(vol) * math.hypot(rel_q, rel_integral))
         if dye_injected:
             r = vol / dye_injected
@@ -487,6 +515,36 @@ def analyze(times, volts, cal, injected_mL=None, flow_mL_min=None, flow_rel_unc=
         q_implied = dye_injected / integral * 60
         res.update(implied_flow_mL_min=q_implied, sd_implied_flow=q_implied * rel_integral)
     return res
+
+
+def recirculation_tail(times, frac, peak, end, hi=0.7, lo=0.35, min_fit_s=1.0, plateau_frac=0.15):
+    """If the dye doesn't wash out (the last 2 s sit above plateau_frac of the peak, or the
+    pulse runs to the end of the trace), fit ln c = a - t/tau to the falling side between
+    hi and lo of the peak. Returns {"cut_index", "tau", "c_cut", "plateau"} or None."""
+    n, cp = len(frac), frac[peak]
+    if cp <= 0:
+        return None
+    last = [frac[i] for i in range(n) if times[i] >= times[-1] - 2.0]
+    plateau = statistics.fmean(last) / cp
+    if end < n - 1 and plateau < plateau_frac:
+        return None  # it washed out: use the measured signal
+    i = peak
+    while i < n - 1 and frac[i] > hi * cp:
+        i += 1
+    j = i
+    while j < n - 1 and frac[j] > lo * cp:
+        j += 1
+    pts = [(times[k], math.log(frac[k])) for k in range(i, j + 1) if frac[k] > 0]
+    if j >= n - 1 or len(pts) < 5 or times[j] - times[i] < min_fit_s:
+        return None  # it never fell far enough to fit
+    mt = statistics.fmean(x for x, _ in pts)
+    my = statistics.fmean(y for _, y in pts)
+    sxx = sum((x - mt) ** 2 for x, _ in pts)
+    b = sum((x - mt) * (y - my) for x, y in pts) / sxx
+    if b >= 0:
+        return None
+    tau = -1 / b
+    return {"cut_index": j, "tau": tau, "c_cut": math.exp(my + b * (times[j] - mt)), "plateau": plateau}
 
 
 # ---------- files ----------
