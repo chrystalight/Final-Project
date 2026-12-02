@@ -56,7 +56,9 @@ K_SIGMA = 5.0             # detection: absorbance above K_SIGMA x baseline noise
 A_MIN = {"oa": 0.004, "ica": 0.010}   # ... and above this floor
 HOLD_S = 1.0              # ... for at least this long
 PRE_S, MIN_S, MAX_S, QUIET_S = 3.0, 15.0, 45.0, 3.0   # injection window
-OA_HIT_A = 0.036          # OA peak above this = dye reached the OA (from the 22 labelled trials)
+OA_HIT_A = 0.036          # no benchmark yet: OA peak above this = dye reached the OA (22 labelled trials)
+OA_HIT_FRAC = 1 / 3       # with a benchmark: a hit needs at least 1/3 of the expert's OA peak
+                          # (22 trials: misses reached at most 0.21x the expert, hits at least 0.50x)
 
 # Conditions (vs the benchmark)
 TOL_T, TOL_HALL, TOL_FLOW = 1.0, 0.05, 0.10
@@ -393,7 +395,7 @@ class DemoApp:
             self.bench_var.set("No benchmark set")
             return
         self.bench_var.set(f"Max ICA reflux: {b['ica_reflux']:.4f} A\n"
-                           f"Expert OA peak: {b['oa_peak']:.3f} A\n"
+                           f"Expert OA peak: {b['oa_peak']:.3f} A (a hit needs {OA_HIT_FRAC * b['oa_peak']:.3f})\n"
                            f"Set {b['set_at'].replace('T', ' ')} at {b['temp_C']:.1f} °C, {b['hall']:.0f} mL/min")
 
     def save_benchmark(self, path=None, quiet=False):
@@ -513,7 +515,8 @@ class DemoApp:
         res["oa_peak"] = max(res["oa_A"])
         res["ica_reflux"] = max(0.0, max(res["ica_A"]))
         res.update({k: v for k, v in self.base["cond"].items()})
-        reached_oa = res["oa_peak"] > max(OA_HIT_A, self.threshold("oa"))
+        hit_level = OA_HIT_FRAC * self.bench["oa_peak"] if self.bench and not self.armed_benchmark else OA_HIT_A
+        reached_oa = res["oa_peak"] > max(hit_level, self.threshold("oa"))
         ica_seen = res["ica_reflux"] > self.threshold("ica")
         if not reached_oa:
             position, pcol = "Advanced past the OA", BAD
@@ -542,7 +545,8 @@ class DemoApp:
                 quality, qcol = f"POOR: reflux {res['ica_reflux'] / limit:.1f}× the expert's", BAD
         self.pos_lab.config(text=position, fg=pcol)
         self.qual_lab.config(text=quality, fg=qcol)
-        self.detail_var.set(f"Injection {self.n_inj}: OA peak {res['oa_peak']:.3f} A · "
+        rel = f" ({res['oa_peak'] / self.bench['oa_peak']:.0%} of the expert's)" if self.bench else ""
+        self.detail_var.set(f"Injection {self.n_inj}: OA peak {res['oa_peak']:.3f} A{rel} · "
                             f"ICA reflux {res['ica_reflux']:.4f} A")
         self.state_var.set("Done. Watching for the next injection")
         self.save_injection(d, res, position, quality)

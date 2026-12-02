@@ -383,11 +383,54 @@ for tr in trials:
 print("surgeon tally:", {k: len(v) for k, v in sorted(tally.items())}, "limit", round(LIMIT, 4))
 
 # ---- per-trial features for injection_map.py ----
+INT_WIN = (5.0, 25.0)   # s: from the end of the baseline (injection at ~5.5 s) to well past the first pass
+
+
+def integral(t, a, win=INT_WIN):
+    """Area under absorbance over the window (trapezoid), absorbance x s."""
+    pts = [(ti, ai) for ti, ai in zip(t, a) if win[0] <= ti <= win[1]]
+    return sum((t2 - t1) * (a1 + a2) / 2 for (t1, a1), (t2, a2) in zip(pts, pts[1:]))
+
+
+def pulse_area(t, a, search=(5.0, 40.0), before=5.0, after=10.0):
+    """Area of the dye pulse: absorbance above the pre-injection baseline (negative parts ignored),
+    from `before` s ahead of the peak to `after` s past it. Robust to slow washout drift, which a
+    plain integral over a fixed window is not."""
+    idx = [i for i, ti in enumerate(t) if search[0] <= ti <= search[1]]
+    ip = max(idx, key=lambda i: a[i])
+    pts = [(t[i], max(a[i], 0.0)) for i in range(len(t)) if t[ip] - before <= t[i] <= t[ip] + after]
+    return sum((t2 - t1) * (a1 + a2) / 2 for (t1, a1), (t2, a2) in zip(pts, pts[1:]))
+
+
+def detrended(tr, cell):
+    """Absorbance with the slow drift (washout of earlier dye, LED drift) removed: a quadratic fitted
+    away from the bolus, as in ica_spill. Bolus time: the OA peak if dye reached the OA, else the ICA
+    pulse, else 12 s."""
+    t, o, c = tr["t"], tr["OA"], tr["ICA"]
+    tb = t[o["peak_index"]] if peak(o) > thr_all else (t[c["peak_index"]] if c["detected"] else 12.0)
+    a = tr[cell]["A_detect"]
+    out = [i for i in range(len(t)) if t[i] < tb - 6 or t[i] > tb + 12]
+    co = polyfit([t[i] / 60 for i in out], [a[i] for i in out], 2)
+    return [a[i] - sum(k * (t[i] / 60) ** n for n, k in enumerate(co)) for i in range(len(t))]
+
+
+def hall_flow(tr, win=INT_WIN):
+    t, h = tr["t"], tr["inp"].get("hall_pulses")
+    if not h:
+        return float("nan")
+    i0 = min(range(len(t)), key=lambda i: abs(t[i] - win[0]))
+    i1 = min(range(len(t)), key=lambda i: abs(t[i] - win[1]))
+    return (h[i1] - h[i0]) / (t[i1] - t[i0]) / 0.764 if t[i1] > t[i0] else float("nan")
+
+
 with open(HERE / "injection_features.csv", "w", newline="") as fh:
     wr = csv.writer(fh)
-    wr.writerow(["time", "aim", "oa_peak_A", "ica_reflux_A", "ica_gain_mode", "verdict", "oa_threshold", "reflux_limit", "expert"])
+    wr.writerow(["time", "aim", "injected_mL", "oa_peak_A", "ica_reflux_A", "oa_int_As", "ica_int_As", "hall_mL_min",
+                 "ica_gain_mode", "verdict", "oa_threshold", "reflux_limit", "expert"])
     for tr in trials:
         v, _why = surgeon(tr, LIMIT)
-        wr.writerow([tr["time"], tr["aim"], f"{peak(tr['OA']):.5f}", f"{spills[tr['time']]:.5f}",
-                     tr["ICA"]["gain_mode"], v, f"{thr_all:.5f}", f"{LIMIT:.5f}", int(tr["time"] == SPILL_REF)])
+        wr.writerow([tr["time"], tr["aim"], tr["inj"], f"{peak(tr['OA']):.5f}", f"{spills[tr['time']]:.5f}",
+                     f"{pulse_area(tr['t'], tr['OA']['A']):.5f}", f"{pulse_area(tr['t'], detrended(tr, 'ICA')):.5f}",
+                     f"{hall_flow(tr):.2f}", tr["ICA"]["gain_mode"], v, f"{thr_all:.5f}", f"{LIMIT:.5f}",
+                     int(tr["time"] == SPILL_REF)])
 print("wrote results/injection_features.csv")
