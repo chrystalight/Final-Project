@@ -4,6 +4,7 @@ import csv
 import glob
 import math
 import re
+import statistics
 import sys
 from pathlib import Path
 
@@ -141,3 +142,96 @@ with open(HERE / "injection_summary.csv", "w", newline="") as f:
 print(f"LOO {correct}/{len(trials)}, threshold {thr_all:.4f}")
 for tr in lit:
     print(tr["aim"], tr["time"], "ICA detected" if tr["ICA"]["detected"] else "ICA missed")
+
+
+# ---- 5. decision-level fusion of the two optical cells (leave-one-out) ----
+CLASSES = ["ICA", "Both", "OA"]
+
+
+def fused(i, oa_thr):
+    """Combine the two cells' yes/no evidence. A cell with no light is left out (gating).
+    Dye has to go somewhere, so if the OA cell saw none, it went to the ICA."""
+    tr = trials[i]
+    oa_yes = peak(tr["OA"]) > oa_thr
+    ica_ok = tr["ICA"]["I0_V"] > DARK_V
+    if not oa_yes:
+        return "ICA"
+    if ica_ok and tr["ICA"]["detected"]:
+        return "Both"
+    return "OA"
+
+
+def oa_only(i, oa_thr):
+    return "Both" if peak(trials[i]["OA"]) > oa_thr else "ICA"  # best it can do: can't see the ICA
+
+
+def ica_only(i, _thr):
+    tr = trials[i]
+    if tr["ICA"]["I0_V"] <= DARK_V:
+        return "Both"  # no information: guess the commonest class
+    return "Both" if tr["ICA"]["detected"] else "OA"  # can't see the OA
+
+
+def loo_thr(i):
+    ica = [y for j, (y, l) in enumerate(zip(ys, labels)) if j != i and l]
+    other = [y for j, (y, l) in enumerate(zip(ys, labels)) if j != i and not l]
+    return math.sqrt(max(ica) * min(other))
+
+
+methods = {"OA cell only": oa_only, "ICA cell only": ica_only, "Fused (both cells + gating)": fused}
+fig, axs = plt.subplots(1, 3, figsize=(13, 4.3), dpi=150)
+scores = {}
+for ax, (name, fn) in zip(axs, methods.items()):
+    m = [[0] * 3 for _ in CLASSES]
+    for i, tr in enumerate(trials):
+        m[CLASSES.index(tr["aim"])][CLASSES.index(fn(i, loo_thr(i)))] += 1
+    acc = sum(m[k][k] for k in range(3))
+    scores[name] = acc
+    ax.imshow(m, cmap="Blues", vmin=0, vmax=5)
+    for r in range(3):
+        for c in range(3):
+            ax.text(c, r, m[r][c], ha="center", va="center", fontsize=13,
+                    color="white" if m[r][c] >= 3 else "black")
+    ax.set_xticks(range(3), CLASSES)
+    ax.set_yticks(range(3), CLASSES)
+    ax.set_xlabel("Predicted")
+    ax.set_ylabel("Catheter aimed at")
+    ax.set_title(f"{name}\n{acc} / {len(trials)} correct", fontsize=11)
+fig.suptitle("Where did the dye go? Three classes, leave-one-out", fontsize=12)
+fig.tight_layout()
+fig.savefig(HERE / "fusion_confusion.png")
+print("3-class:", scores)
+
+# ---- 6. redundancy: inlet Hall vs OA + ICA pressure flows ----
+pts = []
+for tr in trials:
+    t, inp = tr["t"], tr["inp"]
+    b = [i for i in range(len(t)) if t[i] < 5]
+    hz = (inp["hall_pulses"][b[-1]] - inp["hall_pulses"][0]) / (t[b[-1]] - t[0])
+    q = sum(statistics.fmean(tr[c]["flow_series"][i] for i in b) for c in ("OA", "ICA"))
+    pts.append((hz, q, tr["time"] < "2100", tr))
+train = [(h, q) for h, q, s1, _ in pts if s1]
+k = sum(h * q for h, q in train) / sum(h * h for h, _ in train)  # Q = k x Hall rate
+sd = statistics.stdev([q - k * h for h, q in train])
+fig, ax = plt.subplots(figsize=(7, 4.8), dpi=150)
+hs = [0, max(h for h, *_ in pts) * 1.1]
+ax.plot(hs, [k * h for h in hs], color="k", lw=1.5, label=f"fit on session 1: Q = {k:.2f} x Hall rate")
+ax.fill_between(hs, [k * h - 3 * sd for h in hs], [k * h + 3 * sd for h in hs], color="#ccc", alpha=0.5,
+                label="±3σ: sensors agree")
+for h, q, s1, tr in pts:
+    bad = abs(q - k * h) > 3 * sd
+    ax.scatter(h, q, s=70, color="#2a9d4b" if not bad else "#b03a2e", marker="o" if s1 else "s",
+               edgecolor="k", zorder=3)
+ax.scatter([], [], color="#2a9d4b", edgecolor="k", label="consistent")
+ax.scatter([], [], color="#b03a2e", edgecolor="k", label="flagged: flows don't add up")
+ax.scatter([], [], color="w", edgecolor="k", marker="s", label="session 2 (test)")
+ax.set_xlabel("Inlet Hall sensor (pulses/s)")
+ax.set_ylabel("OA + ICA flow from the pressure sensors (mL/min)")
+ax.set_title("Redundant flow sensors check each other (mass balance)", fontsize=11)
+ax.legend(fontsize=8, loc="upper left")
+ax.set_xlim(left=0)
+ax.set_ylim(bottom=0)
+fig.tight_layout()
+fig.savefig(HERE / "flow_mass_balance.png")
+flagged = [tr["time"] for h, q, s1, tr in pts if abs(q - k * h) > 3 * sd]
+print(f"Hall K: {k:.3f} mL/min per pulse/s ({60 / k:.1f} pulses/mL), sd {sd:.1f}; flagged {flagged}")
