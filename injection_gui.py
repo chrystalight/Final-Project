@@ -61,7 +61,10 @@ MAX_DURATION_S = 1800   # the firmware's limit (30 min)
 INJECT_DELAY_S = 0.5    # prompt a little after the baseline window ends
 RATE_ONE_HZ = 155.5     # sample rate the firmware achieves on one input, for sizing the live filters
 RATE_TWO_HZ = 80.3      # ... and on two inputs (optical + pressure)
-PRESSURE_CHANNELS = {"ADS A0": 0, "ADS A1": 1, "ADS A2": 2, "ADS A3": 3, "none": None}  # OA pressure input
+PRESSURE_CHANNELS = {"ADS A0": 0, "ADS A1": 1, "ADS A2": 2, "ADS A3": 3, "none": None}  # pressure inputs
+ICA_ZERO_COL = "ica_pressure_zero_V"  # trace column holding the ICA sensor's pump-off zero (same every row)
+# The ICA sensor is the same model as the OA one but has no flow calibration of its own yet,
+# so its flow uses the OA calibration's slope with its own pump-off zero (provisional).
 # Every recording reads all of these at once (firmware "M" command; 99 = Hall pulses),
 # so whichever input the optical cell is really on, it's in the saved trace.
 # trace column -> (firmware input, label in the live view)
@@ -116,7 +119,7 @@ def derivative(ts, ys):
     return sm, out
 # optical source -> (trace column, calibration channel)
 SOURCES = {f"ADS A{i}": (f"ads_A{i}_V", None) for i in range(4)}
-RATE_ALL_HZ = 53.0      # pass rate with all five inputs, for sizing the live filters
+RATE_ALL_HZ = 37.0      # pass rate with all six inputs (measured 36.9 Hz), for sizing the live filters
 ZERO_S = 5              # length of the pump-off zero reading
 MONITOR_WINDOW_S = 10.0  # seconds of history the monitor shows
 MONITOR_CHUNK_MS = 1000  # the monitor asks the Arduino for back-to-back chunks this long
@@ -326,6 +329,7 @@ class InjectionApp:
         self.flow_cal_paths = ia.default_flow_calibration_paths()
         self.flow_cal = None
         self.zero_V = None           # pump-off pressure voltage measured this session
+        self.ica_zero_V = None       # ... and the ICA pressure sensor's
         self.zeroing = False
         self.trace = None            # {"times", "volts", "pressure", "zero_V", "path"} on screen
         self._build_ui()
@@ -414,9 +418,16 @@ class InjectionApp:
         ttk.Label(setup, text="ICA flow (mL/min)").grid(row=5, column=3, sticky="e", **pad)
         self.ica_flow_var = tk.StringVar()
         ttk.Entry(setup, textvariable=self.ica_flow_var, width=8).grid(row=5, column=4, sticky="w", **pad)
-        ttk.Label(setup, text="(no ICA pressure sensor: enter it to get the ICA dye volume, or leave "
-                              "blank for ∫c dt only)", foreground=NOTE).grid(row=5, column=5, columnspan=4,
-                                                                              sticky="w")
+        ttk.Label(setup, text="(blank = from the ICA pressure sensor below)",
+                  foreground=NOTE).grid(row=5, column=5, columnspan=4, sticky="w")
+        ttk.Label(setup, text="ICA pressure").grid(row=6, column=0, sticky="w", **pad)
+        self.ica_pressure_var = tk.StringVar(value="ADS A3")
+        self.ica_pressure_var.trace_add("write", lambda *_: (self.show_zero(), self.source_changed()))
+        ttk.Combobox(setup, textvariable=self.ica_pressure_var, values=list(PRESSURE_CHANNELS), width=8,
+                     state="readonly").grid(row=6, column=1, sticky="w", **pad)
+        ttk.Label(setup, text="Same model as the OA sensor: uses the OA flow calibration's slope with its "
+                              "own pump-off zero (provisional until it's calibrated)",
+                  foreground=NOTE).grid(row=6, column=2, columnspan=7, sticky="w", **pad)
 
         ttk.Label(setup, text="Baseline (s)").grid(row=4, column=0, sticky="w", **pad)
         self.baseline_var = tk.StringVar(value="5")
@@ -695,6 +706,14 @@ class InjectionApp:
                                  f"range {min(vals):.4f}-{max(vals):.4f} V")
             P[keys[1]].show(dur, [(t, d, colour, 2)], spans, [(0.0, NOTE, "")],
                             note=f"largest rise {max(d):+.4f} V/s, largest fall {min(d):+.4f} V/s")
+            if col == self.ica_pressure_col():
+                ica = self.ica_flows(vals, self.trace.get("ica_zero_V"))
+                if ica:
+                    P[keys[2]].show(dur, [(t, ica, colour, 2)], spans, [(0.0, NOTE, "")],
+                                    note=f"ICA flow, mean {statistics.fmean(ica):.1f} mL/min (provisional)")
+                else:
+                    P[keys[2]].show(dur, empty_text="ICA flow needs the ICA pump-off zero (press Zero)")
+                continue
             if col == self.pressure_col():
                 if "flow_series" in res:
                     P[keys[2]].show(dur, [(t, res["flow_series"], colour, 2)], spans, [(0.0, NOTE, "")])
@@ -785,9 +804,14 @@ class InjectionApp:
         if press and self.flow_cal:
             smooth = ia.moving_average(press, max(1, round(ia.FLOW_SMOOTH_S * RATE_ALL_HZ)))
             flows = [self.flow_cal.flow(v, self.zero_V) for v in smooth]
-            flow_plot.show(dur, [(times, flows, FLOW, 2)], base, [(0.0, NOTE, "")],
-                           note=f"now {statistics.fmean(flows[-80:]):.0f} mL/min, "
-                                f"pressure {statistics.fmean(press[-80:]):.4f} V")
+            traces = [(times, flows, FLOW, 2)]
+            note = f"OA now {statistics.fmean(flows[-80:]):.0f} mL/min"
+            icol = self.ica_pressure_col()
+            ica = self.ica_flows(self.live_cols.get(icol, [])[:n], rec.get("ica_zero_V")) if icol else None
+            if ica:
+                traces.append((times[:len(ica)], ica, ABSORB, 2))
+                note += f",  ICA (purple) {statistics.fmean(ica[-80:]):.0f} mL/min"
+            flow_plot.show(dur, traces, base, [(0.0, NOTE, "")], note=note)
         i0_line = [(live.i0, LIMIT, f"I₀ = {live.i0:.4f} V" + ("" if live.i0_final else " (so far)"))] \
             if live.i0 else []
         filt_plot.show(dur, [(times, live.smooth, FILTERED, 2)], base, i0_line)
@@ -896,8 +920,12 @@ class InjectionApp:
         else:
             shift = (f", {self.flow_cal.flow(self.flow_cal.v0, self.zero_V):+.1f} mL/min vs the "
                      f"calibration's zero" if self.flow_cal else "")
-            self.zero_var.set(f"Zero flow = {self.zero_V:.4f} V (pump off, {self.zero_time:%H:%M}); "
+            self.zero_var.set(f"OA zero = {self.zero_V:.4f} V (pump off, {self.zero_time:%H:%M}); "
                               f"calibration's zero {cal_zero}{shift}")
+        if self.ica_pressure_channel() is not None:
+            self.zero_var.set(self.zero_var.get() + (
+                "\nICA zero: not measured yet, so no ICA flow (press Zero with the pump off)"
+                if self.ica_zero_V is None else f"\nICA zero = {self.ica_zero_V:.4f} V"))
 
     @staticmethod
     def display_path(path):
@@ -1023,7 +1051,8 @@ class InjectionApp:
         self.recording = {"channel": self.channel_var.get(), "duration": duration,
                           "cal_channel": cal_channel_for(self.channel_var.get(), "A0"),
                           "baseline": inputs["baseline"], "injected_text": self.injected_var.get().strip(),
-                          "folder": Path(self.dir_var.get()), "pressure": pch, "zero_V": self.zero_V}
+                          "folder": Path(self.dir_var.get()), "pressure": pch, "zero_V": self.zero_V,
+                          "ica_zero_V": self.ica_zero_V if self.ica_pressure_channel() is not None else None}
         for widget in (self.record_btn, self.connect_btn, self.open_btn, self.reanalyse_btn, self.zero_btn,
                        self.monitor_btn):
             widget.config(state="disabled")
@@ -1045,6 +1074,24 @@ class InjectionApp:
     def pressure_channel(self):
         """ADS1115 input of the pressure sensor, or None."""
         return PRESSURE_CHANNELS.get(self.pressure_var.get()) if hasattr(self, "pressure_var") else None
+
+    def ica_pressure_channel(self):
+        """ADS1115 input of the ICA pressure sensor, or None (also None if it's the OA one)."""
+        if not hasattr(self, "ica_pressure_var"):
+            return None
+        ch = PRESSURE_CHANNELS.get(self.ica_pressure_var.get())
+        return None if ch == self.pressure_channel() else ch
+
+    def ica_pressure_col(self):
+        ch = self.ica_pressure_channel()
+        return None if ch is None else f"ads_A{ch}_V"
+
+    def ica_flows(self, press, zero_V):
+        """Smoothed ICA flow (mL/min) from its pressure voltages, or None if it can't be worked out."""
+        if not press or self.flow_cal is None or zero_V is None:
+            return None
+        smooth = ia.moving_average(press, max(1, round(ia.FLOW_SMOOTH_S * RATE_ALL_HZ)))
+        return [self.flow_cal.flow(v, zero_V) for v in smooth]
 
     def pressure_col(self):
         """Trace column of the pressure sensor, or None."""
@@ -1108,8 +1155,11 @@ class InjectionApp:
         volts = cols[SOURCES[rec["channel"]][0]]
         press = cols[f"ads_A{rec['pressure']}_V"] if rec["pressure"] is not None else None
         # Keep the data in memory first, so a failed save never loses it.
-        self.trace = {"times": times, "volts": volts, "pressure": press,
-                      "zero_V": rec["zero_V"], "path": rec["folder"] / name, "inputs": dict(cols)}
+        cols = dict(cols)
+        if rec.get("ica_zero_V") is not None:
+            cols[ICA_ZERO_COL] = [rec["ica_zero_V"]] * len(times)
+        self.trace = {"times": times, "volts": volts, "pressure": press, "ica_zero_V": rec.get("ica_zero_V"),
+                      "zero_V": rec["zero_V"], "path": rec["folder"] / name, "inputs": cols}
         self.save_as_btn.config(state="normal")
         path = self.write_trace_somewhere(rec["folder"], name)
         self.trace["path"] = path
@@ -1257,10 +1307,18 @@ class InjectionApp:
         self.live_plot.duration = MONITOR_WINDOW_S
         self.live_plot.xlabel = "Last 10 s"
         self.live_plot.set_data(times, labels, means)
-        pcol = self.pressure_col()
+        pcol, icol = self.pressure_col(), self.ica_pressure_col()
+        text = "Monitoring (nothing is saved)"
         if pcol and self.flow_cal and cols.get(pcol):
             q = self.flow_cal.flow(statistics.fmean(cols[pcol][-53:]), self.zero_V)
-            self.progress_var.set(f"Monitoring (nothing is saved)   OA flow now ≈ {q:.0f} mL/min")
+            text += f"   OA flow ≈ {q:.0f} mL/min"
+        if icol and self.flow_cal and cols.get(icol):
+            if self.ica_zero_V is None:
+                text += "   ICA flow: press Zero first"
+            else:
+                q = self.flow_cal.flow(statistics.fmean(cols[icol][-53:]), self.ica_zero_V)
+                text += f"   ICA flow ≈ {q:.0f} mL/min"
+        self.progress_var.set(text)
 
     # ---------- pump-off zero ----------
 
@@ -1277,12 +1335,13 @@ class InjectionApp:
         for widget in (self.record_btn, self.connect_btn, self.zero_btn, self.monitor_btn):
             widget.config(state="disabled")
         self.progress_var.set(f"Zeroing: reading the pressure for {ZERO_S} s...")
-        threading.Thread(target=self._zero_worker, args=(pch,), daemon=True).start()
+        chs = [pch] + ([self.ica_pressure_channel()] if self.ica_pressure_channel() is not None else [])
+        threading.Thread(target=self._zero_worker, args=(chs,), daemon=True).start()
 
-    def _zero_worker(self, pch):
+    def _zero_worker(self, chs):
         try:
             self.ser.reset_input_buffer()
-            self.ser.write(f"R {pch} {ZERO_S * 1000}\n".encode())
+            self.ser.write(f"M {ZERO_S * 1000} {' '.join(map(str, chs))}\n".encode())
             values, started = [], False
             deadline = time.monotonic() + ZERO_S + 5
             while True:
@@ -1300,10 +1359,13 @@ class InjectionApp:
                 elif line.startswith("END"):
                     break
                 elif started and line:
-                    values.append(float(line.split(",")[1]))
+                    parts = line.split(",")
+                    if len(parts) == len(chs) + 1:
+                        values.append([float(x) for x in parts[1:]])
             if len(values) < 10:
                 raise RuntimeError("Too few pressure readings came back.")
-            self.events.put(("zero_done", (statistics.fmean(values), statistics.stdev(values))))
+            stats = [(statistics.fmean(c), statistics.stdev(c)) for c in zip(*values)]
+            self.events.put(("zero_done", stats))
         except Exception as exc:
             self.events.put(("zero_error", str(exc)))
 
@@ -1325,8 +1387,9 @@ class InjectionApp:
         except (OSError, ValueError, KeyError) as exc:
             messagebox.showerror("Couldn't open the trace", str(exc))
             return
+        ica_zero = inputs.get(ICA_ZERO_COL)
         self.trace = {"times": times, "volts": volts, "pressure": pressure, "zero_V": zero, "path": path,
-                      "inputs": inputs}
+                      "inputs": inputs, "ica_zero_V": ica_zero[0] if ica_zero else None}
         self.reanalyse_btn.config(state="normal")
         self.progress_var.set(f"Opened {path.name}")
         source = self.channel_var.get()
@@ -1403,11 +1466,23 @@ class InjectionApp:
             flow = float(text) if text else None
             if flow is not None and flow <= 0:
                 raise ValueError("ICA flow must be more than 0, or blank.")
+            press, zero = None, None
+            icol = self.ica_pressure_col()
+            if flow is None and icol and self.flow_cal and tr.get("ica_zero_V") is not None:
+                press = (tr.get("inputs") or {}).get(icol)
+                zero = tr["ica_zero_V"]
             res = ia.analyze(tr["times"], volts, cal, inputs["injected"], flow, inputs["flow_unc"] / 100,
-                             inputs["baseline"], stock_fraction=inputs["stock_fraction"])
+                             inputs["baseline"], stock_fraction=inputs["stock_fraction"],
+                             pressure_V=press, flow_cal=self.flow_cal if press else None, zero_V=zero)
         except (OSError, ValueError, KeyError) as exc:
             return f"ICA cell: couldn't analyse ({exc})"
         res["density"] = inputs["density"]
+        if press:
+            res["warnings"].append("ICA flow is from the ICA pressure sensor using the OA sensor's "
+                                   "calibration slope (provisional).")
+        elif flow is None and icol and tr.get("ica_zero_V") is None:
+            res["warnings"].append("No ICA pump-off zero saved with this trace, so no ICA flow: enter it "
+                                   "by hand, or press Zero before the next recording.")
         return res
 
     def draw_ica(self, res):
@@ -1595,9 +1670,13 @@ class InjectionApp:
                     self.progress_var.set("Zero failed")
                     messagebox.showerror("Zero failed", payload)
                 else:
-                    mean, sd = payload
+                    (mean, sd), *ica = payload
                     self.zero_V, self.zero_time = mean, datetime.now()
-                    self.progress_var.set(f"Zeroed: {mean:.4f} V (noise {sd * 1000:.1f} mV)")
+                    text = f"Zeroed: OA {mean:.4f} V (noise {sd * 1000:.1f} mV)"
+                    if ica:
+                        self.ica_zero_V = ica[0][0]
+                        text += f", ICA {ica[0][0]:.4f} V (noise {ica[0][1] * 1000:.1f} mV)"
+                    self.progress_var.set(text)
                     self.show_zero()
 
         if self.monitor_stop is not None and not self.monitor_stop.is_set():
