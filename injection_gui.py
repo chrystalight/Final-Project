@@ -491,7 +491,7 @@ class InjectionApp:
             plots.rowconfigure(i, weight=1)
         specs = [
             ("1  Raw voltage from the ADC", "Voltage (V)", 0.002),
-            (f"2  Filtered: {ia.MEDIAN_S:g} s running median (bubbles), then "
+            (f"2  Filtered: {ia.MEDIAN_S:g} s median, bubble spikes cut out, then "
              f"{ia.SMOOTH_S:g} s running mean (noise)", "Voltage (V)", 0.002),
             ("3  Absorbance  A = log₁₀(I₀ / V),  I₀ = mean of the filtered baseline",
              "Absorbance", 0.005),
@@ -608,7 +608,8 @@ class InjectionApp:
         trans = [100 * v / res["I0_V"] for v in res["smooth_V"]]
         P["transmission"].show(dur, [(t, trans, FILTERED, 2)], spans, [(100.0, NOTE, "100 %")],
                                note=f"lowest {min(trans):.1f} %")
-        P["absorbance"].show(dur, [(t, res["A"], ABSORB, 2)], spans,
+        P["absorbance"].show(dur, [(t, res["A"], ABSORB, 2)]
+                             + ([(t, res["A_detect"], "#a0521d", 1)] if "A_detect" in res else []), spans,
                              [(0.0, NOTE, ""), (res["threshold_A"], "#a0521d", "detection threshold"),
                               (cal.max_A, LIMIT, "top of calibration")],
                              note=f"baseline noise σA = {res['sigma_base_A']:.5f}")

@@ -43,7 +43,10 @@ FLOW_SUMMARY_STEM = "flow_calibration_summary"
 
 # Filter settings, shared with the live display in injection_gui.py.
 MEDIAN_S = 0.1   # running median: removes spikes (bubbles) shorter than about half of this
-SMOOTH_S = 0.25  # then a running mean: smooths noise without shifting the pulse in time
+BUBBLE_S = 2.0   # bubbles: brighter than the 2 s running median by more than BUBBLE_FRAC ...
+BUBBLE_FRAC = 0.03  # ... (and 5 robust sigma) are cut out and bridged by a straight line
+SMOOTH_S = 0.5   # then a running mean: smooths noise without shifting the pulse in time
+DETECT_S = 1.5   # detection looks at a 1.5 s running mean of the absorbance (pulses last seconds)
 FLOW_SMOOTH_S = 1.0  # running mean on the pressure signal: averages out pump pulsation
 
 
@@ -245,6 +248,46 @@ def median_filter(values, k):
     return out
 
 
+def robust_sigma(values):
+    """Standard deviation estimated from the median absolute deviation: ignores outliers."""
+    m = statistics.median(values)
+    return 1.4826 * statistics.median(abs(v - m) for v in values)
+
+
+def remove_bubbles(volts, rate, window_s=BUBBLE_S, frac=BUBBLE_FRAC, k=5.0, pad_s=0.2):
+    """A bubble in the cell makes it briefly brighter (a downward spike in absorbance).
+    Samples brighter than the running median by more than frac of it and k robust sigma,
+    plus pad_s either side, are replaced by a straight line across the gap. The running
+    median follows a dye pulse (it is slow and monotonic on each side), so dye is kept.
+    Returns the cleaned voltages and the fraction of samples replaced."""
+    n = len(volts)
+    trend = median_filter(volts, 2 * round(window_s * rate / 2) + 1)
+    resid = [v - tr for v, tr in zip(volts, trend)]
+    s = max(robust_sigma(resid), 1e-6)
+    bad = [r > max(k * s, frac * tr) for r, tr in zip(resid, trend)]
+    pad = round(pad_s * rate)
+    mask = [False] * n
+    for i, b in enumerate(bad):
+        if b:
+            for j in range(max(0, i - pad), min(n, i + pad + 1)):
+                mask[j] = True
+    out = list(volts)
+    i = 0
+    while i < n:
+        if not mask[i]:
+            i += 1
+            continue
+        j = i
+        while j < n and mask[j]:
+            j += 1
+        a = out[i - 1] if i > 0 else trend[i]
+        b = volts[j] if j < n else a
+        for m in range(i, j):
+            out[m] = a + (b - a) * (m - i + 1) / (j - i + 1)
+        i = j
+    return out, sum(mask) / n
+
+
 def moving_average(values, k):
     """Centred running mean over k samples. Zero phase, so the pulse doesn't shift in time."""
     if k <= 1:
@@ -261,7 +304,7 @@ def moving_average(values, k):
 # ---------- analysis ----------
 
 def analyze(times, volts, cal, injected_mL=None, flow_mL_min=None, flow_rel_unc=0.05,
-            baseline_s=5.0, median_s=MEDIAN_S, smooth_s=SMOOTH_S, detect_sigma=5.0, min_pulse_s=1.0,
+            baseline_s=5.0, median_s=MEDIAN_S, smooth_s=SMOOTH_S, detect_sigma=3.0, min_pulse_s=2.0,
             pressure_V=None, flow_cal=None, zero_V=None, flow_smooth_s=FLOW_SMOOTH_S,
             stock_fraction=1.0):
     """Analyse one injection trace. Returns a dict of results and the processed signals.
@@ -284,6 +327,7 @@ def analyze(times, volts, cal, injected_mL=None, flow_mL_min=None, flow_rel_unc=
         raise ValueError("The trace is too short to analyse.")
     rate = (n - 1) / (times[-1] - times[0])
     filtered = median_filter(volts, 2 * round(median_s * rate / 2) + 1)
+    filtered, bubble_frac = remove_bubbles(filtered, rate)
     smooth = moving_average(filtered, max(1, round(smooth_s * rate)))
 
     base = [i for i in range(n) if times[i] - times[0] < baseline_s]
@@ -309,7 +353,7 @@ def analyze(times, volts, cal, injected_mL=None, flow_mL_min=None, flow_rel_unc=
         "baseline_drift_A": base_drift, "cal": cal, "injected_mL": injected_mL,
         "stock_fraction": stock_fraction, "dye_injected_mL": dye_injected,
         "flow_mL_min": flow_mL_min, "detected": False, "warnings": [], "flow_source": None,
-        "zero_V": zero_V,
+        "zero_V": zero_V, "bubble_fraction": bubble_frac,
     }
     warn = res["warnings"].append
 
@@ -333,14 +377,47 @@ def analyze(times, volts, cal, injected_mL=None, flow_mL_min=None, flow_rel_unc=
         warn(f"Baseline drifted by {base_drift:+.4f} A within the baseline window; "
              "I0 may be off. Let the signal settle before recording.")
 
+    if bubble_frac > 0.05:
+        warn(f"{bubble_frac:.0%} of the samples were bubble spikes and were bridged over.")
+
+    # Detection: a 1.5 s running mean of A must stay above detect_sigma x its baseline noise
+    # for min_pulse_s. The noise is measured about a straight line through the baseline,
+    # so a slow drift doesn't inflate it.
     first = base[-1] + 1
-    peak = max(range(first, n), key=A.__getitem__)
-    threshold = max(detect_sigma * sigma_base, 0.002)
-    res.update(peak_index=peak, threshold_A=threshold)
-    if A[peak] < threshold:
-        warn(f"No dye pulse found: peak absorbance {A[peak]:.4f} is below the detection "
-             f"threshold {threshold:.4f}.")
+    A_det = moving_average(A, max(1, round(DETECT_S * rate)))
+    bt = [times[i] for i in base]
+    ba = [A_det[i] for i in base]
+    mt, ma = statistics.fmean(bt), statistics.fmean(ba)
+    sxx = sum((x - mt) ** 2 for x in bt)
+    slope = sum((x - mt) * (y - ma) for x, y in zip(bt, ba)) / sxx if sxx else 0.0
+    sigma_det = statistics.stdev([y - ma - slope * (x - mt) for x, y in zip(bt, ba)])
+    threshold = max(detect_sigma * sigma_det, 0.002)
+    runs, i = [], first
+    while i < n:
+        if A_det[i] > threshold:
+            j = i
+            while j + 1 < n and A_det[j + 1] > threshold:
+                j += 1
+            runs.append((i, j))
+            i = j + 1
+        else:
+            i += 1
+    long_runs = [r for r in runs if times[r[1]] - times[r[0]] >= min_pulse_s]
+    res.update(A_detect=A_det, threshold_A=threshold, sigma_detect_A=sigma_det)
+    if not long_runs:
+        peak = max(range(first, n), key=A_det.__getitem__)
+        res["peak_index"] = peak
+        if not runs:
+            warn(f"No dye pulse found: the absorbance (1.5 s mean) peaks at {A_det[peak]:.4f}, "
+                 f"below the detection threshold {threshold:.4f}.")
+        else:
+            longest = max(times[b] - times[a] for a, b in runs)
+            warn(f"No dye pulse found: the absorbance was above the threshold {threshold:.4f} for "
+                 f"at most {longest:.1f} s; a dye pulse lasts at least {min_pulse_s:g} s.")
         return res
+    a, b = max(long_runs, key=lambda r: sum(A_det[r[0]:r[1] + 1]))
+    peak = max(range(a, b + 1), key=A.__getitem__)
+    res["peak_index"] = peak
 
     edge = max(sigma_base, 0.0005)
     start = peak
@@ -349,11 +426,6 @@ def analyze(times, volts, cal, injected_mL=None, flow_mL_min=None, flow_rel_unc=
     end = peak
     while end < n - 1 and A[end + 1] > edge:
         end += 1
-    if times[end] - times[start] < min_pulse_s:
-        warn(f"No dye pulse found: the largest rise lasted only {times[end] - times[start]:.2f} s "
-             f"at {times[peak]:.1f} s (a bubble or knock?). Dye pulses last longer than "
-             f"{min_pulse_s:g} s.")
-        return res
     if start == first:
         warn("Dye was already arriving when the baseline window ended. "
              "Wait longer before injecting, or shorten the baseline.")
