@@ -61,6 +61,9 @@ MAX_DURATION_S = 1800   # the firmware's limit (30 min)
 INJECT_DELAY_S = 0.5    # prompt a little after the baseline window ends
 RATE_ONE_HZ = 155.5     # sample rate the firmware achieves on one input, for sizing the live filters
 RATE_TWO_HZ = 80.3      # ... and on two inputs (optical + pressure)
+# FIXED WIRING (permanent; the GUI shows these, it never asks):
+#   ADS A0 = ICA OPT101 cell     ADS A1 = OA OPT101 cell
+#   ADS A2 = OA pressure sensor  ADS A3 = ICA pressure sensor
 PRESSURE_CHANNELS = {"ADS A0": 0, "ADS A1": 1, "ADS A2": 2, "ADS A3": 3, "none": None}  # pressure inputs
 ICA_ZERO_COL = "ica_pressure_zero_V"  # trace column holding the ICA sensor's pump-off zero (same every row)
 # The ICA sensor is the same model as the OA one but has no flow calibration of its own yet,
@@ -367,8 +370,7 @@ class InjectionApp:
 
         ttk.Label(setup, text="OA cell").grid(row=0, column=0, sticky="w", **pad)
         self.channel_var = tk.StringVar(value="ADS A1")
-        ttk.Combobox(setup, textvariable=self.channel_var, values=list(SOURCES), width=8,
-                     state="readonly").grid(row=0, column=1, sticky="w", **pad)
+        ttk.Label(setup, textvariable=self.channel_var).grid(row=0, column=1, sticky="w", **pad)
         self.channel_var.trace_add("write", lambda *_: self.source_changed())
         self.cal_var = tk.StringVar()
         ttk.Label(setup, textvariable=self.cal_var, wraplength=700, justify="left",
@@ -379,8 +381,7 @@ class InjectionApp:
         ttk.Label(setup, text="OA pressure").grid(row=1, column=0, sticky="w", **pad)
         self.pressure_var = tk.StringVar(value="ADS A2")
         self.pressure_var.trace_add("write", lambda *_: self.source_changed())
-        ttk.Combobox(setup, textvariable=self.pressure_var, values=list(PRESSURE_CHANNELS), width=8,
-                     state="readonly").grid(row=1, column=1, sticky="w", **pad)
+        ttk.Label(setup, textvariable=self.pressure_var).grid(row=1, column=1, sticky="w", **pad)
         self.flow_cal_var = tk.StringVar()
         ttk.Label(setup, textvariable=self.flow_cal_var, wraplength=700, justify="left",
                   foreground=NOTE).grid(row=1, column=2, columnspan=6, sticky="w", **pad)
@@ -413,8 +414,7 @@ class InjectionApp:
 
         ttk.Label(setup, text="ICA cell").grid(row=5, column=0, sticky="w", **pad)
         self.ica_var = tk.StringVar(value="ADS A0")
-        ttk.Combobox(setup, textvariable=self.ica_var, values=list(SOURCES) + ["none"], width=12,
-                     state="readonly").grid(row=5, column=1, columnspan=2, sticky="w", **pad)
+        ttk.Label(setup, textvariable=self.ica_var).grid(row=5, column=1, sticky="w", **pad)
         ttk.Label(setup, text="ICA flow (mL/min)").grid(row=5, column=3, sticky="e", **pad)
         self.ica_flow_var = tk.StringVar()
         ttk.Entry(setup, textvariable=self.ica_flow_var, width=8).grid(row=5, column=4, sticky="w", **pad)
@@ -423,8 +423,7 @@ class InjectionApp:
         ttk.Label(setup, text="ICA pressure").grid(row=6, column=0, sticky="w", **pad)
         self.ica_pressure_var = tk.StringVar(value="ADS A3")
         self.ica_pressure_var.trace_add("write", lambda *_: (self.show_zero(), self.source_changed()))
-        ttk.Combobox(setup, textvariable=self.ica_pressure_var, values=list(PRESSURE_CHANNELS), width=8,
-                     state="readonly").grid(row=6, column=1, sticky="w", **pad)
+        ttk.Label(setup, textvariable=self.ica_pressure_var).grid(row=6, column=1, sticky="w", **pad)
         ttk.Label(setup, text="Same model as the OA sensor: uses the OA flow calibration's slope with its "
                               "own pump-off zero (provisional until it's calibrated)",
                   foreground=NOTE).grid(row=6, column=2, columnspan=7, sticky="w", **pad)
@@ -1392,14 +1391,7 @@ class InjectionApp:
                       "inputs": inputs, "ica_zero_V": ica_zero[0] if ica_zero else None}
         self.reanalyse_btn.config(state="normal")
         self.progress_var.set(f"Opened {path.name}")
-        source = self.channel_var.get()
-        if SOURCES[source][0] not in inputs:  # older trace: one optical column, named by the file
-            prefix = path.name.split("_")[0]
-            source = f"ADS {prefix}" if f"ADS {prefix}" in SOURCES else source
-        if source != self.channel_var.get():
-            self.channel_var.set(source)  # re-analyses
-        else:
-            self.analyse()
+        self.analyse()
 
     def analyse(self):
         if not self.trace:
