@@ -405,6 +405,7 @@ check: f_OA + f_ICA ≈ 1  if the other outlets branch off
   <div class="wrap two">
     <div>
       <h2>Features and classification: rule first, then KNN</h2>
+      <div class="panel" style="margin-bottom:14px"><b>What was actually built:</b> the reported classifier is the rule-based decision fusion in Results, using three features: the OA cell's peak absorbance, the ICA cell's peak relative to its own threshold (its SNR, with the sustained-detection test), and the ICA cell's health (gain mode, baseline noise). A KNN on the same two optical features (log OA peak and log ICA SNR, scaled 0–1, missing ICA values filled from the training trials, leave-one-out) scores 15/22 at K = 3 and 16/22 at K = 5, below the rule's 19/22. With 22 trials, a rule built on physically meaningful features beats the learned classifier, as the course's occupancy example suggests. The rest of this section is the original plan.</div>
       <p>Features per injection window. Each has a physical reason to separate the classes:</p>
       <div class="scroll"><table>
         <thead><tr><th>Feature</th><th>From</th><th>Why it separates classes</th></tr></thead>
