@@ -43,8 +43,8 @@ FLOW_SUMMARY_STEM = "flow_calibration_summary"
 
 # Filter settings, shared with the live display in injection_gui.py.
 MEDIAN_S = 0.1   # running median: removes spikes (bubbles) shorter than about half of this
-BUBBLE_S = 2.0   # bubbles: brighter than the 2 s running median by more than BUBBLE_FRAC ...
-BUBBLE_FRAC = 0.03  # ... (and 5 robust sigma) are cut out and bridged by a straight line
+BUBBLE_S = 2.0   # running median that removes bubbles (spikes up to ~1 s long)
+BUBBLE_FRAC = 0.10  # bubble count for the diagnosis: samples >10% brighter than that median
 SMOOTH_S = 0.5   # then a running mean: smooths noise without shifting the pulse in time
 DETECT_S = 1.5   # detection looks at a 1.5 s running mean of the absorbance (pulses last seconds)
 LOW_GAIN_V = 0.1   # an OPT101 baseline under this means its 1 MOhm feedback isn't connected (low gain)
@@ -330,7 +330,11 @@ def analyze(times, volts, cal, injected_mL=None, flow_mL_min=None, flow_rel_unc=
         raise ValueError("The trace is too short to analyse.")
     rate = (n - 1) / (times[-1] - times[0])
     filtered = median_filter(volts, 2 * round(median_s * rate / 2) + 1)
-    filtered, bubble_frac = remove_bubbles(filtered, rate)
+    # Bubbles: a 2 s running median. (A one-sided version that replaced only bright outliers
+    # gave identical results but kept dark noise spikes on a saturated cell, so the plain
+    # median is used.) remove_bubbles is kept only to count the bubbles for the diagnosis.
+    _, bubble_frac = remove_bubbles(filtered, rate)
+    filtered = median_filter(filtered, 2 * round(BUBBLE_S * rate / 2) + 1)
     smooth = moving_average(filtered, max(1, round(smooth_s * rate)))
 
     base = [i for i in range(n) if times[i] - times[0] < baseline_s]
@@ -388,7 +392,7 @@ def analyze(times, volts, cal, injected_mL=None, flow_mL_min=None, flow_rel_unc=
              "OPT101's 1 MOhm feedback resistor isn't connected. The detection threshold is set from "
              "this trial's own noise, so detection still works; the dye amount is approximate.")
     if bubble_frac > 0.05:
-        warn(f"{bubble_frac:.0%} of the samples were bubble spikes and were bridged over.")
+        warn(f"{bubble_frac:.0%} of the samples were bubble spikes (removed by the 2 s median).")
 
     # Detection: a 1.5 s running mean of A must stay above detect_sigma x its baseline noise
     # for min_pulse_s. The noise is measured about a straight line through the baseline,

@@ -491,7 +491,7 @@ class InjectionApp:
             plots.rowconfigure(i, weight=1)
         specs = [
             ("1  Raw voltage from the ADC", "Voltage (V)", 0.002),
-            (f"2  Filtered: {ia.MEDIAN_S:g} s median, bubble spikes cut out, then "
+            (f"2  Filtered: {ia.MEDIAN_S:g} s median, {ia.BUBBLE_S:g} s median (bubbles), then "
              f"{ia.SMOOTH_S:g} s running mean (noise)", "Voltage (V)", 0.002),
             ("3  Absorbance  A = log₁₀(I₀ / V),  I₀ = mean of the filtered baseline",
              "Absorbance", 0.005),
