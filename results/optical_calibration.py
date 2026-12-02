@@ -35,7 +35,6 @@ for ax, (ch, name, col) in zip(axs, CELLS):
     # low-concentration slope: Beer-Lambert's linear region
     s0 = (cal.As[1] - cal.As[0]) / (cal.xs[1] - cal.xs[0])
     xx = np.linspace(0, cal.xs[min(3, len(cal.xs) - 1)] * 100, 2)
-    ax.plot(xx, s0 * xx / 100, ":", color="0.4", lw=1.2, label="initial slope (linear Beer–Lambert)")
     ax.set_title(f"{name}: {len(cal.points)} levels, up to {cal.max_fraction * 100:.0f}% dye"
                  + (f", σA = {cal.sigma_A:.3f}" if cal.sigma_A else ""), loc="left", fontsize=11)
     ax.set_xlabel("dye fraction (% straight dye by volume)")
