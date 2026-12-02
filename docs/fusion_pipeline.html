@@ -187,6 +187,83 @@ figcaption{color:var(--mute);font-size:14px;margin-top:.5em;max-width:72ch}
   </div>
 </section>
 
+<section class="band sec" id="optical-cell">
+  <div class="wrap">
+    <h2>The optical cell: LED, tube and detector on one axis</h2>
+    <div class="two">
+      <figure>
+        <svg viewBox="0 0 780 430" role="img" aria-label="Cross-section of the optical cell: a printed arm holds a red LED above the tube; light crosses the tube, where dye absorbs part of it, and reaches an OPT101 on a breadboard below, mounted on a printed base" style="width:100%;height:auto;color:var(--ink)">
+          <defs>
+            <marker id="oc-ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#e0322b"/></marker>
+            <pattern id="oc-bb" width="14" height="22" patternUnits="userSpaceOnUse" x="177" y="318"><circle cx="7" cy="11" r="1.7" fill="currentColor" fill-opacity=".45"/></pattern>
+          </defs>
+          <!-- printed base -->
+          <path d="M70 340H690V410H610V368H150V410H70Z" fill="currentColor" fill-opacity=".10" stroke="currentColor" stroke-width="1.5"/>
+          <circle cx="110" cy="354" r="6" fill="var(--bg)" stroke="currentColor"/>
+          <circle cx="650" cy="354" r="6" fill="var(--bg)" stroke="currentColor"/>
+          <!-- breadboard -->
+          <rect x="177" y="318" width="406" height="22" rx="3" fill="var(--panel)" stroke="currentColor"/>
+          <rect x="177" y="318" width="406" height="22" fill="url(#oc-bb)"/>
+          <!-- printed arm: post, beam, holder block -->
+          <path d="M115 340V60H410V262H330V88H147V340Z" fill="currentColor" fill-opacity=".18" stroke="currentColor" stroke-width="1.5"/>
+          <!-- light slots cut through the holder -->
+          <rect x="362" y="126" width="16" height="44" fill="var(--bg)"/>
+          <rect x="362" y="220" width="16" height="42" fill="var(--bg)"/>
+          <!-- LED -->
+          <path d="M356 126V108a14 14 0 0 1 28 0V126Z" fill="#e0322b" stroke="currentColor"/>
+          <!-- tube in cross-section, dye-tinted water -->
+          <circle cx="370" cy="195" r="31" fill="var(--bg)" stroke="currentColor" stroke-width="2"/>
+          <circle cx="370" cy="195" r="23" fill="var(--water)" stroke="currentColor"/>
+          <circle cx="370" cy="195" r="23" fill="#1f9e5a" fill-opacity=".28"/>
+          <circle cx="370" cy="195" r="5" fill="none" stroke="currentColor"/>
+          <path d="M366.5 191.5l7 7M373.5 191.5l-7 7" stroke="currentColor"/>
+          <!-- light beam: bright above the tube, dimmer below -->
+          <line x1="370" y1="128" x2="370" y2="166" stroke="#e0322b" stroke-width="7" stroke-opacity=".9"/>
+          <line x1="370" y1="172" x2="370" y2="188" stroke="#e0322b" stroke-width="5" stroke-opacity=".55"/>
+          <line x1="370" y1="202" x2="370" y2="218" stroke="#e0322b" stroke-width="4" stroke-opacity=".5"/>
+          <line x1="370" y1="226" x2="370" y2="286" stroke="#e0322b" stroke-width="3" stroke-opacity=".7" marker-end="url(#oc-ar)"/>
+          <!-- OPT101 -->
+          <rect x="345" y="290" width="50" height="28" rx="2" fill="currentColor" fill-opacity=".85"/>
+          <rect x="362" y="291" width="16" height="5" fill="#e0322b" fill-opacity=".6"/>
+          <!-- path length dimension -->
+          <path d="M370 172H448M370 218H448" stroke="currentColor" stroke-width=".8" stroke-dasharray="3 3"/>
+          <path d="M440 174V216" stroke="currentColor"/>
+          <path d="M435 172h10M435 218h10" stroke="currentColor"/>
+          <text x="452" y="192" font-size="13" fill="currentColor">ℓ = inner diameter</text>
+          <text x="452" y="208" font-size="12" fill="var(--mute)">the light path through dye</text>
+          <!-- beam labels -->
+          <text x="352" y="152" font-size="14" text-anchor="end" fill="#e0322b" font-weight="700">I₀</text>
+          <text x="352" y="276" font-size="14" text-anchor="end" fill="#e0322b" font-weight="700">I</text>
+          <!-- leaders and labels -->
+          <path d="M384 112H470" stroke="currentColor" stroke-width=".8"/>
+          <text x="476" y="116" font-size="13" fill="currentColor"><tspan font-weight="700">Red LED</tspan> · green dye absorbs red</text>
+          <path d="M340 195H262" stroke="currentColor" stroke-width=".8"/>
+          <text x="256" y="191" font-size="13" text-anchor="end" fill="currentColor" font-weight="700">Tube</text>
+          <text x="256" y="207" font-size="12" text-anchor="end" fill="var(--mute)">dye flows into the page</text>
+          <path d="M330 250H262" stroke="currentColor" stroke-width=".8"/>
+          <text x="256" y="246" font-size="13" text-anchor="end" fill="currentColor" font-weight="700">Printed holder</text>
+          <text x="256" y="262" font-size="12" text-anchor="end" fill="var(--mute)">keeps LED, tube, detector in line</text>
+          <text x="131" y="48" font-size="13" text-anchor="middle" fill="currentColor" font-weight="700">Printed arm</text>
+          <path d="M395 304H470" stroke="currentColor" stroke-width=".8"/>
+          <text x="476" y="300" font-size="13" fill="currentColor"><tspan font-weight="700">OPT101</tspan> · photodiode + amplifier</text>
+          <text x="476" y="316" font-size="12" fill="var(--mute)">V ∝ I → ADS1115 (A0 ICA, A1 OA)</text>
+          <text x="598" y="333" font-size="12" fill="var(--mute)">breadboard</text>
+          <text x="698" y="359" font-size="12" fill="var(--mute)">printed base</text>
+        </svg>
+        <figcaption>Cross-section through the light path. Red light from the LED crosses the tube once and lands on the OPT101; dye in the tube absorbs part of it, so I &lt; I₀ and A = log₁₀(I₀/I) = ε ℓ c rises with dye concentration. Redrawn from the CAD of the cell.</figcaption>
+      </figure>
+      <div>
+        <ul>
+          <li><b>One fixed axis.</b> The printed arm holds the LED directly over the tube, and the OPT101 sits on the breadboard directly under it. The light path doesn't move between trials, so I₀ stays put.</li>
+          <li><b>Path length ℓ is the tube's inner diameter,</b> the same every trial. With ε fixed by the LED colour, absorbance changes only with dye concentration c.</li>
+          <li><b>Red light for green dye.</b> Green dye absorbs red strongly, so a little dye gives a large drop in I.</li>
+          <li><b>Self-zeroing.</b> Each run starts with 5 s of clear fluid to measure I₀, so LED brightness and gain cancel in the ratio I₀/I.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
 <section class="band sec">
   <div class="wrap two">
     <div>
