@@ -88,9 +88,15 @@ def absorbance(i0, volts):
     return [math.log10(i0 / max(v, 1e-6)) for v in volts]
 
 
+BRIDGE_FRAC = 0.03        # bubble bridging (the pre-23:00, 1 Dec filter): >3% brighter than the 2 s median
+
+
 def live_filter(volts):
-    """0.1 s median (spikes), then 0.5 s mean, as in injection_gui's live display."""
+    """0.1 s median (spikes), bubble bridging (readings >3% brighter than the 2 s running median are
+    cut out and bridged with a straight line), then 0.5 s mean."""
     v = ia.median_filter(list(volts), odd(ia.MEDIAN_S * RATE_HZ))
+    if len(v) > 2 * RATE_HZ:
+        v, _ = ia.remove_bubbles(v, RATE_HZ, frac=BRIDGE_FRAC)
     return ia.moving_average(v, max(1, round(ia.SMOOTH_S * RATE_HZ)))
 
 
