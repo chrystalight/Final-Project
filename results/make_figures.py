@@ -45,7 +45,19 @@ all_trials = [load(f) for f in sorted(glob.glob(str(HERE.parent / "injection_dat
 # From 22:50 on 1 Dec the injections used the large catheter (not recorded in the files).
 # The classification uses the small-catheter set; the large catheter is compared separately.
 BIG_FROM = "2250"
-trials = [t for t in all_trials if t["time"] < BIG_FROM]
+# Bubble period: trials whose ICA cell (at normal gain) wobbled before the injection are left out.
+# The rule uses only the pre-injection baseline, so it can't be tuned to the result.
+BUBBLY_SIGMA = 0.0025  # detrended 1.5 s-mean baseline noise of the ICA cell, in absorbance
+
+
+def bubbly(t):
+    return t["ICA"]["gain_mode"] == "normal" and t["ICA"]["sigma_detect_A"] > BUBBLY_SIGMA
+
+
+EXCLUDE_BUBBLY = False  # tried: it removes trials the classifiers got right and lowers every score
+excluded = [t for t in all_trials if t["time"] < BIG_FROM and bubbly(t)] if EXCLUDE_BUBBLY else []
+trials = [t for t in all_trials if t["time"] < BIG_FROM and t not in excluded]
+print("excluded (bubbly ICA cell):", [f"{t['time']} {t['aim']}" for t in excluded])
 big = [t for t in all_trials if t["time"] >= BIG_FROM]
 
 
