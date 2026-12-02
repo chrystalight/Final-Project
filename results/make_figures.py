@@ -183,8 +183,34 @@ def loo_thr(i):
     return math.sqrt(max(ica) * min(other))
 
 
-methods = {"OA cell only": oa_only, "ICA cell only": ica_only, "Fused (both cells + gating)": fused}
-fig, axs = plt.subplots(1, 3, figsize=(13, 4.3), dpi=150)
+K_CHOICES = [1, 2, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100]
+
+
+def weighted_rule(i, oa_thr, k_low):
+    """Reliability-weighted fusion: a low-gain cell is trusted less, so its pulse must
+    reach k_low x its own threshold to count as evidence (a normal cell needs 1x)."""
+    tr = trials[i]
+    c = tr["ICA"]
+    if peak(tr["OA"]) <= oa_thr:
+        return "ICA"
+    if not usable(c):
+        return "OA"
+    need = k_low if c["gain_mode"] == "low" else 1.0
+    return "Both" if c["detected"] and peak(c) / c["threshold_A"] >= need else "OA"
+
+
+def fused_weighted(i, oa_thr):
+    """k_low is chosen on the other trials only (nested leave-one-out), so the held-out
+    trial never influences its own rule."""
+    train = [j for j in range(len(trials)) if j != i]
+    k = max(K_CHOICES, key=lambda k: (sum(weighted_rule(j, loo_thr(j), k) == trials[j]["aim"] for j in train),
+                                      -abs(k - 10)))
+    return weighted_rule(i, oa_thr, k)
+
+
+methods = {"OA cell only": oa_only, "ICA cell only": ica_only, "Fused (both cells + gating)": fused,
+           "Fused, reliability-weighted": fused_weighted}
+fig, axs = plt.subplots(1, 4, figsize=(17, 4.4), dpi=150)
 scores = {}
 for ax, (name, fn) in zip(axs, methods.items()):
     m = [[0] * 3 for _ in CLASSES]
@@ -202,7 +228,7 @@ for ax, (name, fn) in zip(axs, methods.items()):
     ax.set_xlabel("Predicted")
     ax.set_ylabel("Catheter aimed at")
     ax.set_title(f"{name}\n{acc} / {len(trials)} correct", fontsize=11)
-fig.suptitle("Where did the dye go? Three classes, leave-one-out", fontsize=12)
-fig.tight_layout()
+fig.suptitle("Where did the dye go? Three classes, leave-one-out", fontsize=13)
+fig.tight_layout(rect=(0, 0, 1, 0.92))
 fig.savefig(HERE / "fusion_confusion.png")
 print("3-class:", scores)

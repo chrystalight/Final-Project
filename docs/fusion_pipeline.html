@@ -80,9 +80,9 @@ figcaption{color:var(--mute);font-size:14px;margin-top:.5em;max-width:72ch}
     <p class="lede">Each branch's flow is measured two ways: a flow sensor, and the dye passing its optical cell. The inlet Hall sensor measures the total, which also feeds two outlets we don't measure, so the inlet bounds the two branches rather than equalling their sum. The fused flows plus the two dye curves give the features the classifier uses. Below: the design, the signal conditioning as built, and what 22 labelled injections on 1 Dec showed.</p>
     <div class="kpis">
       <div class="kpi oa"><b>22 / 22</b><span>Did dye reach the OA? OA cell alone, leave-one-out</span></div>
-      <div class="kpi"><b>18 / 22</b><span>ICA, OA or both: fused verdict, the only method that finds all three classes</span></div>
+      <div class="kpi"><b>19 / 22</b><span>ICA, OA or both: reliability-weighted fused verdict (best single cell 15)</span></div>
       <div class="kpi ica"><b>10 / 13</b><span>ICA pulses detected with the new filtering (old detector: 2 of the first 9)</span></div>
-      <div class="kpi oa"><b>0 → 5 of 7</b><span>"All into the OA" told apart from "both": OA cell alone vs fused</span></div>
+      <div class="kpi oa"><b>0 → 6 of 7</b><span>"All into the OA" told apart from "both": OA cell alone vs fused</span></div>
     </div>
   </div>
 </header>
@@ -360,19 +360,21 @@ check: f_OA + f_ICA ≈ 1  if the other outlets branch off
           <li>Gate out a dead or very noisy cell.</li>
           <li>OA cell saw no dye → <b>ICA</b>. The catheter sits on the ICA path, so dye that doesn't enter the OA carries on down it.</li>
           <li>OA saw dye and ICA saw dye → <b>Both</b>; only the OA → <b>OA</b>.</li>
+          <li><b>Reliability weighting:</b> a cell the self-diagnosis puts in low-gain mode is trusted less, so its pulse must reach k times its own threshold to count. k is chosen on the other 21 trials each time (nested leave-one-out); it came out at 30.</li>
         </ol>
         <div class="scroll"><table class="score">
           <thead><tr><th>Method</th><th>ICA</th><th>Both</th><th>OA</th><th>Total</th></tr></thead>
           <tbody>
             <tr><td>OA cell only</td><td class="n">9/9</td><td class="n">6/6</td><td class="n">0/7</td><td class="n">15/22</td></tr>
             <tr><td>ICA cell only</td><td class="n">0/9</td><td class="n">4/6</td><td class="n">5/7</td><td class="n">9/22</td></tr>
-            <tr><td><b>Fused</b></td><td class="n"><b>9/9</b></td><td class="n">4/6</td><td class="n"><b>5/7</b></td><td class="n"><b>18/22</b></td></tr>
+            <tr><td>Fused (steps 1–3)</td><td class="n">9/9</td><td class="n">4/6</td><td class="n">5/7</td><td class="n">18/22</td></tr>
+            <tr><td><b>Fused, reliability-weighted</b></td><td class="n"><b>9/9</b></td><td class="n">4/6</td><td class="n"><b>6/7</b></td><td class="n"><b>19/22</b></td></tr>
           </tbody>
         </table></div>
-        <p>Fusion beats the best single cell, 18 against 15, and is the only method that recognises all three classes. Its 4 errors: two "Both" trials where the ICA cell missed the dye, and two OA trials where a low-gain ICA cell drifted upward.</p>
+        <p>Fusion beats the best single cell, 19 against 15, and is the only method that recognises all three classes. Weighting by sensor health fixes one of the two low-gain drifts (22:33). The remaining errors: two "Both" trials where the ICA cell missed the dye (20:36, 21:09, before the bubble was removed) and 21:39, a low-gain drift strong enough to pass even the stricter test.</p>
       </div>
       <figure class="wide"><a class="shot" href="fig/fusion_confusion.png"><img src="fig/fusion_confusion.png" alt="Three confusion matrices: OA cell only, ICA cell only, and fused"></a>
-        <figcaption>Confusion matrices for the three methods. Rows: where the catheter was aimed; columns: the prediction.</figcaption></figure>
+        <figcaption>Confusion matrices for the four methods. Rows: where the catheter was aimed; columns: the prediction.</figcaption></figure>
     </div>
     <h3>Limitations, honestly</h3>
     <ul>
