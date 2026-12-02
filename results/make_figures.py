@@ -381,3 +381,13 @@ for tr in trials:
     tally.setdefault((tr["aim"], v), []).append(tr["time"])
     print(f"surgeon {tr['time']} aimed {tr['aim']:4s}: {v:10s} ({why}), spill {spills[tr['time']]:+.4f}")
 print("surgeon tally:", {k: len(v) for k, v in sorted(tally.items())}, "limit", round(LIMIT, 4))
+
+# ---- per-trial features for injection_map.py ----
+with open(HERE / "injection_features.csv", "w", newline="") as fh:
+    wr = csv.writer(fh)
+    wr.writerow(["time", "aim", "oa_peak_A", "ica_reflux_A", "ica_gain_mode", "verdict", "oa_threshold", "reflux_limit", "expert"])
+    for tr in trials:
+        v, _why = surgeon(tr, LIMIT)
+        wr.writerow([tr["time"], tr["aim"], f"{peak(tr['OA']):.5f}", f"{spills[tr['time']]:.5f}",
+                     tr["ICA"]["gain_mode"], v, f"{thr_all:.5f}", f"{LIMIT:.5f}", int(tr["time"] == SPILL_REF)])
+print("wrote results/injection_features.csv")
