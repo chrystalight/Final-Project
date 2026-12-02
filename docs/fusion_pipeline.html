@@ -77,12 +77,12 @@ figcaption{color:var(--mute);font-size:14px;margin-top:.5em;max-width:72ch}
 <header class="band top">
   <div class="wrap">
     <h1>SimOne sensor fusion pipeline</h1>
-    <p class="lede">Each branch's flow is measured two ways: a flow sensor, and the dye passing its optical cell. The inlet Hall sensor measures the total. Conservation of mass ties the three together, so one Kalman filter can fuse them, flag the sensor that disagrees, and keep going when one dies. The fused flows plus the two dye curves give the features the classifier uses. Below: the design, the signal conditioning as built, and what 22 labelled injections on 1 Dec showed.</p>
+    <p class="lede">Each branch's flow is measured two ways: a flow sensor, and the dye passing its optical cell. The inlet Hall sensor measures the total, which also feeds two outlets we don't measure, so the inlet bounds the two branches rather than equalling their sum. The fused flows plus the two dye curves give the features the classifier uses. Below: the design, the signal conditioning as built, and what 22 labelled injections on 1 Dec showed.</p>
     <div class="kpis">
       <div class="kpi oa"><b>22 / 22</b><span>Did dye reach the OA? OA cell alone, leave-one-out</span></div>
       <div class="kpi"><b>18 / 22</b><span>ICA, OA or both: fused verdict, the only method that finds all three classes</span></div>
       <div class="kpi ica"><b>10 / 13</b><span>ICA pulses detected with the new filtering (old detector: 2 of the first 9)</span></div>
-      <div class="kpi"><b>≈ 44 pulses/mL</b><span>Hall K-factor learned from the two pressure sensors</span></div>
+      <div class="kpi oa"><b>0 → 5 of 7</b><span>"All into the OA" told apart from "both": OA cell alone vs fused</span></div>
     </div>
   </div>
 </header>
@@ -160,7 +160,7 @@ figcaption{color:var(--mute);font-size:14px;margin-top:.5em;max-width:72ch}
       <div class="st"><small>Arduino · L5</small><b>Acquire</b><p>One <code>M</code> command, every input in one timed pass, ≈ 38 Hz each</p></div>
       <div class="st"><small>Per sensor · L4</small><b>Calibrate</b><p>Inverse transfer functions: volts to absorbance, concentration and mL/min, each with its S</p></div>
       <div class="st"><small>Live and offline · L7</small><b>Condition</b><p>Median, bubble removal, 0.5 s mean; gain-mode and recirculation checks</p></div>
-      <div class="st"><small>Signal level · L9</small><b>Fuse flows</b><p>Three flow readings, one mass-balance constraint, one Kalman filter</p></div>
+      <div class="st"><small>Signal level · L9</small><b>Fuse flows</b><p>Two branch flows, the inlet as an upper bound, a Kalman filter per branch</p></div>
       <div class="st"><small>Feature level · L9</small><b>Fuse dye</b><p>Fused flows × dye curves = where each injection went</p></div>
       <div class="st"><small>Decision · L8</small><b>Classify</b><p>Rule baseline first, then KNN on the scaled features</p></div>
     </div>
@@ -177,7 +177,7 @@ figcaption{color:var(--mute);font-size:14px;margin-top:.5em;max-width:72ch}
         <tr><td data-l="Sensor"><span class="dot" style="background:var(--oa)"></span>OA optical cell (OPT101)</td><td data-l="Input">ADS A1</td><td data-l="Measures">Dye concentration in the OA</td><td data-l="Calibration">A1 dilution curve; I0 0.12–0.44 V in the 1 Dec trials</td><td data-l="Noise" class="n">σ<sub>A</sub> 0.0003–0.001 after bubble removal</td><td data-l="Role">Dye arriving in the OA</td></tr>
         <tr><td data-l="Sensor"><span class="dot" style="background:var(--oa)"></span>OA pressure (laminar ΔP)</td><td data-l="Input">ADS A2</td><td data-l="Measures">OA flow</td><td data-l="Calibration">Q = 479·(V − V<sub>0</sub>), R² 0.966, S 16.2 mL/min, V<sub>0</sub> re-zeroed each session</td><td data-l="Noise" class="n">±35 mL/min pump ripple at 12–13 Hz</td><td data-l="Role">Q<sub>OA</sub> measurement</td></tr>
         <tr><td data-l="Sensor"><span class="dot" style="background:var(--ica)"></span>ICA pressure (laminar ΔP)</td><td data-l="Input">ADS A3</td><td data-l="Measures">ICA flow</td><td data-l="Calibration">Same model as the OA sensor: the OA slope with its own pump-off zero (provisional)</td><td data-l="Noise" class="n">Ripple σ ≈ 54 mL/min raw, ≈ 2 mL/min after a 1 s mean</td><td data-l="Role">Q<sub>ICA</sub> measurement</td></tr>
-        <tr><td data-l="Sensor"><span class="dot" style="background:var(--sh)"></span>Inlet Hall flow</td><td data-l="Input">Pin 2 interrupt</td><td data-l="Measures">Total flow</td><td data-l="Calibration">Learned from Q<sub>OA</sub> + Q<sub>ICA</sub>: 1.37 mL/min per pulse/s, ≈ 44 pulses/mL</td><td data-l="Noise" class="n">±1 pulse in 122 per second (0.8%)</td><td data-l="Role">Q<sub>OA</sub> + Q<sub>ICA</sub>; pump on/off</td></tr>
+        <tr><td data-l="Sensor"><span class="dot" style="background:var(--sh)"></span>Inlet Hall flow</td><td data-l="Input">Pin 2 interrupt</td><td data-l="Measures">Total flow</td><td data-l="Calibration">Not calibrated yet: needs timed collection at the inlet</td><td data-l="Noise" class="n">±1 pulse in 122 per second (0.8%)</td><td data-l="Role">Q<sub>OA</sub> + Q<sub>ICA</sub> + Q<sub>other</sub>; pump on/off</td></tr>
         <tr><td data-l="Sensor"><span class="dot" style="background:var(--sh)"></span>Tank temperature (DS18B20)</td><td data-l="Input">Pin 39, 1-Wire</td><td data-l="Measures">Water temperature</td><td data-l="Calibration">Factory, ±0.5 °C, 0.0625 °C steps</td><td data-l="Noise">Read −127 (no answer) in every run: left out for now</td><td data-l="Role">Viscosity correction for both ΔP flows; range check</td></tr>
       </tbody>
     </table></div>
@@ -252,16 +252,18 @@ figcaption{color:var(--mute);font-size:14px;margin-top:.5em;max-width:72ch}
 <section class="band sec">
   <div class="wrap two">
     <div>
-      <h2>Fuse flows: a Kalman filter on the mass balance</h2>
-      <p>This is redundant (competitive) fusion at the signal level. There are two unknowns and three readings, so one reading is spare. That spare reading gives a lower-noise estimate, fault detection, and a fallback when a sensor dies, which is exactly what happened when the ICA pressure sensor failed.</p>
+      <h2>Fuse flows: what the inlet can and can't add</h2>
+      <p>The loop has two more outlets that no sensor measures, so the inlet carries three flows: Q<sub>in</sub> = Q<sub>OA</sub> + Q<sub>ICA</sub> + Q<sub>other</sub>. That is three unknowns and three readings, with no spare equation, so the Hall sensor can't cross-check the branch sensors. What remains is a Kalman filter per branch for noise, plus a bound: Q<sub>OA</sub> + Q<sub>ICA</sub> must never exceed Q<sub>in</sub>. With the Hall sensor calibrated, it gives the unmeasured share, Q<sub>other</sub> = Q<sub>in</sub> − Q<sub>OA</sub> − Q<sub>ICA</sub>. The filter below is the design if the other outlets are measured too.</p>
 <pre>state     x = [Q_OA, Q_ICA]ᵀ          A = I   (random walk)
                                      Q = diag(q, q), tuned
 readings  y = [ Q_OA from ΔP·μ(T)/μ(T_cal)
-                Q_ICA from flow·μ(T)/μ(T_cal)
+                Q_ICA from ΔP·μ(T)/μ(T_cal)
                 Q_in  from Hall rate / K ]
           C = [[1, 0],
                [0, 1],
                [1, 1]]               R = diag(σ_OA², σ_ICA², σ_Hall²)
+          valid only once the other outlets are measured
+          and subtracted from Q_in
 
 predict   x⁻ = x            P⁻ = P + Q
 update    K  = P⁻Cᵀ(CP⁻Cᵀ + R)⁻¹
@@ -269,7 +271,7 @@ update    K  = P⁻Cᵀ(CP⁻Cᵀ + R)⁻¹
 fault     νᵢ = yᵢ − (Cx⁻)ᵢ,  zᵢ = νᵢ / √Sᵢᵢ  → skip that row if |zᵢ| &gt; 3</pre>
       <ul>
         <li><b>R</b> comes from each conditioned signal's noise at steady flow (L7: measured, not tuned). <b>q</b> sets how quickly the filter follows a real flow change: tune it so the estimate reaches a new split within about 1 s.</li>
-        <li>If a sensor drops out, delete its row of C and the filter carries on. With the ICA sensor gone, Q<sub>ICA</sub> = Hall − Q<sub>OA</sub>.</li>
+        <li>If a sensor drops out, delete its row of C and the filter carries on. With the ICA sensor gone, Q<sub>ICA</sub> = Hall − Q<sub>OA</sub> − Q<sub>other</sub>, which needs Q<sub>other</sub>.</li>
         <li>In the steady state this reduces to inverse-variance weighting, Q̂ = Σ(Qᵢ/σᵢ²) / Σ(1/σᵢ²). The slide's version weights by σ, not σ²; the variance form is the minimum-variance one.</li>
       </ul>
     </div>
@@ -278,14 +280,15 @@ fault     νᵢ = yᵢ − (Cx⁻)ᵢ,  zᵢ = νᵢ / √Sᵢᵢ  → skip that
       <p>This is cooperative fusion at the feature level. Neither sensor answers "how much dye went to the OA?" on its own: the cell gives concentration, the flow sensor gives volume per time, and the product gives dye volume.</p>
 <pre>V_b = (Q̂_b / 60) · ∫ c_b(t) dt      b ∈ {OA, ICA}
 f_b = V_b / V_injected
-check: f_OA + f_ICA ≈ 1  (mass balance)</pre>
+check: f_OA + f_ICA ≈ 1  if the other outlets branch off
+                         upstream of the catheter</pre>
       <div class="panel">
         <b>What the two runs already show</b>
         <ul>
           <li><span class="ica">12:28, all dye to the ICA:</span> ∫c dt = 1.04 ± 0.16 s, so Q<sub>ICA</sub> = 0.5 mL ÷ 1.04 s ≈ <b>29 ± 4.5 mL/min</b>. The dye method needs no flow calibration, so it's a co-reference check for the new ICA sensor.</li>
           <li><span class="oa">12:30, catheter moved:</span>
             <ul>
-              <li>OA flow fell from 27 to 19 mL/min while the Hall rate stayed at 122, so the ICA probably rose to ≈ 37 mL/min.</li>
+              <li>OA flow fell from 27 to 19 mL/min while the Hall rate stayed at 122. The difference went to the ICA or to the unmeasured outlets.</li>
               <li>The OA cell saw ∫c dt = 0.070 s, so V<sub>OA</sub> ≈ 0.023 mL, <b>≈ 5%</b> of the dose (±55%, because the OA cell is dim).</li>
               <li>The ICA side couldn't be checked: bubble.</li>
             </ul>
@@ -296,7 +299,7 @@ check: f_OA + f_ICA ≈ 1  (mass balance)</pre>
       <ul>
         <li><b>Temperature</b> scales both ΔP flows before they reach the Kalman filter.</li>
         <li><b>Dye-derived flows</b> (whenever a whole injection goes down one branch) are a slow, independent reading of that branch's flow. Use them to correct a flow sensor's bias, or as a fourth row of C for that window.</li>
-        <li><b>The mass-balance residual</b> f<sub>OA</sub> + f<sub>ICA</sub> − 1 is the quality flag for the whole run. Large means poor mixing, a bubble, or a cell drifting out of calibration.</li>
+        <li><b>The dye balance</b> f<sub>OA</sub> + f<sub>ICA</sub> − 1 is a quality flag only if all the dye must pass one of the two cells. If some can leave by the unmeasured outlets, it is a lower bound.</li>
       </ul>
     </div>
   </div>
@@ -355,7 +358,7 @@ check: f_OA + f_ICA ≈ 1  (mass balance)</pre>
         <p>Neither cell answers this alone: the OA cell can't see the ICA, and the ICA cell can't see the OA. The fused rule:</p>
         <ol>
           <li>Gate out a dead or very noisy cell.</li>
-          <li>OA cell saw no dye → <b>ICA</b>. Dye has to go somewhere (conservation of mass).</li>
+          <li>OA cell saw no dye → <b>ICA</b>. The catheter sits on the ICA path, so dye that doesn't enter the OA carries on down it.</li>
           <li>OA saw dye and ICA saw dye → <b>Both</b>; only the OA → <b>OA</b>.</li>
         </ol>
         <div class="scroll"><table class="score">
@@ -368,10 +371,8 @@ check: f_OA + f_ICA ≈ 1  (mass balance)</pre>
         </table></div>
         <p>Fusion beats the best single cell, 18 against 15, and is the only method that recognises all three classes. Its 4 errors: two "Both" trials where the ICA cell missed the dye, and two OA trials where a low-gain ICA cell drifted upward.</p>
       </div>
-      <figure><a class="shot" href="fig/fusion_confusion.png"><img src="fig/fusion_confusion.png" alt="Three confusion matrices: OA cell only, ICA cell only, and fused"></a>
+      <figure class="wide"><a class="shot" href="fig/fusion_confusion.png"><img src="fig/fusion_confusion.png" alt="Three confusion matrices: OA cell only, ICA cell only, and fused"></a>
         <figcaption>Confusion matrices for the three methods. Rows: where the catheter was aimed; columns: the prediction.</figcaption></figure>
-      <figure><a class="shot" href="fig/flow_mass_balance.png"><img src="fig/flow_mass_balance.png" alt="OA plus ICA flow from the pressure sensors against the inlet Hall rate: a straight line through session 1, most session 2 points inside the 3 sigma band, three far below it flagged"></a>
-        <figcaption>Redundant flow sensors: Q<sub>OA</sub> + Q<sub>ICA</sub> must equal the inlet. Fit on session 1 (K ≈ 44 pulses/mL), tested on the 16 later trials: 8 fall outside ±3σ and are flagged. In 21:08–21:10 the OA pressure read only 2–4 mL/min. Most later flags used a pump-off zero taken over an hour earlier (and 22:30 had none), so zero drift is the likeliest cause: re-zero every session.</figcaption></figure>
     </div>
     <h3>Limitations, honestly</h3>
     <ul>
@@ -380,6 +381,7 @@ check: f_OA + f_ICA ≈ 1  (mass balance)</pre>
       <li><b>The calibration</b> has no standards below 6.7% dye, where every injection peak sits, and both cells changed brightness after it.</li>
       <li><b>The ICA pressure sensor</b> borrows the OA sensor's slope; flows varied 2–118 mL/min between trials, so dye volumes (flow × ∫c dt) aren't reported as results.</li>
       <li><b>Recirculating dye</b> tints the tank, lowering each cell's light trial by trial.</li>
+      <li><b>Two outlets aren't measured,</b> so the branch flows can't be checked against the inlet, and the Hall sensor can't be calibrated from them. An earlier version of this page did both; it's withdrawn.</li>
     </ul>
   </div>
 </section>
@@ -423,14 +425,14 @@ check: f_OA + f_ICA ≈ 1  (mass balance)</pre>
       <h3>Proposed demo screen</h3>
       <ol>
         <li><b>Both cells' absorbance</b> on one plot, OA magenta and ICA blue, with a raw/filtered toggle.</li>
-        <li><b>Fused flows</b> as a stacked area (OA over ICA), with the Hall total as a line on top. You can see the split change when the catheter moves.</li>
-        <li><b>A status row</b> of fault checks: cell lit, bubble, mass balance, sensor agreement (Kalman z).</li>
+        <li><b>Branch flows</b> as a stacked area (OA over ICA), with the Hall total as a line on top; the gap is the unmeasured outlets. You can see the split change when the catheter moves.</li>
+        <li><b>A status row</b> of fault checks: cell lit, gain mode, bubble, branches ≤ inlet.</li>
         <li><b>After each injection:</b> a bar for f<sub>OA</sub> vs f<sub>ICA</sub> with uncertainty, plus the predicted class.</li>
       </ol>
       <h3>Future work</h3>
       <ul>
         <li><b>Optical gain:</b> solder the OPT101 feedback pins (or add an external feedback resistor) so the cells can't drop into low-gain mode; a bubble trap upstream of each cell.</li>
-        <li><b>Calibration:</b> add standards at about 1, 2 and 4% dye; calibrate the ICA pressure sensor and the Hall sensor by timed collection, logging the tank temperature.</li>
+        <li><b>Calibration:</b> add standards at about 1, 2 and 4% dye; calibrate the ICA pressure sensor and the Hall sensor by timed collection, logging the tank temperature. Measure the two other outlets (or collect them in timed runs), which turns the inlet into a true cross-check.</li>
         <li><b>Fusion:</b> the flow Kalman filter and its fault flags live in the GUI; a fourth class feature from arrival timing once the ICA cell is reliable.</li>
         <li><b>Temperature:</b> get the DS18B20 answering, then add the viscosity correction.</li>
         <li><b>Data:</b> at least 5 injections per class, with fresh tank water each session.</li>

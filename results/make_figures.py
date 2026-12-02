@@ -206,37 +206,3 @@ fig.suptitle("Where did the dye go? Three classes, leave-one-out", fontsize=12)
 fig.tight_layout()
 fig.savefig(HERE / "fusion_confusion.png")
 print("3-class:", scores)
-
-# ---- 6. redundancy: inlet Hall vs OA + ICA pressure flows ----
-pts = []
-for tr in trials:
-    t, inp = tr["t"], tr["inp"]
-    b = [i for i in range(len(t)) if t[i] < 5]
-    hz = (inp["hall_pulses"][b[-1]] - inp["hall_pulses"][0]) / (t[b[-1]] - t[0])
-    q = sum(statistics.fmean(tr[c]["flow_series"][i] for i in b) for c in ("OA", "ICA"))
-    pts.append((hz, q, tr["time"] < "2100", tr))
-train = [(h, q) for h, q, s1, _ in pts if s1]
-k = sum(h * q for h, q in train) / sum(h * h for h, _ in train)  # Q = k x Hall rate
-sd = statistics.stdev([q - k * h for h, q in train])
-fig, ax = plt.subplots(figsize=(7, 4.8), dpi=150)
-hs = [0, max(h for h, *_ in pts) * 1.1]
-ax.plot(hs, [k * h for h in hs], color="k", lw=1.5, label=f"fit on session 1: Q = {k:.2f} x Hall rate")
-ax.fill_between(hs, [k * h - 3 * sd for h in hs], [k * h + 3 * sd for h in hs], color="#ccc", alpha=0.5,
-                label="±3σ: sensors agree")
-for h, q, s1, tr in pts:
-    bad = abs(q - k * h) > 3 * sd
-    ax.scatter(h, q, s=70, color="#2a9d4b" if not bad else "#b03a2e", marker="o" if s1 else "s",
-               edgecolor="k", zorder=3)
-ax.scatter([], [], color="#2a9d4b", edgecolor="k", label="consistent")
-ax.scatter([], [], color="#b03a2e", edgecolor="k", label="flagged: flows don't add up")
-ax.scatter([], [], color="w", edgecolor="k", marker="s", label="session 2 (test)")
-ax.set_xlabel("Inlet Hall sensor (pulses/s)")
-ax.set_ylabel("OA + ICA flow from the pressure sensors (mL/min)")
-ax.set_title("Redundant flow sensors check each other (mass balance)", fontsize=11)
-ax.legend(fontsize=8, loc="upper left")
-ax.set_xlim(left=0)
-ax.set_ylim(bottom=0)
-fig.tight_layout()
-fig.savefig(HERE / "flow_mass_balance.png")
-flagged = [tr["time"] for h, q, s1, tr in pts if abs(q - k * h) > 3 * sd]
-print(f"Hall K: {k:.3f} mL/min per pulse/s ({60 / k:.1f} pulses/mL), sd {sd:.1f}; flagged {flagged}")
