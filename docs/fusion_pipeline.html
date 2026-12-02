@@ -218,7 +218,7 @@ figcaption{color:var(--mute);font-size:14px;margin-top:.5em;max-width:72ch}
       <div class="scroll"><table>
         <thead><tr><th>Signal</th><th>Live (causal)</th><th>Offline (zero-phase)</th></tr></thead>
         <tbody>
-          <tr><td>Optical V</td><td>Median 5 → simplified Kalman, R from baseline σ² (≈ 5 mV)²</td><td>Median 0.1 s → bubble removal → centred mean 0.5 s (built; see below)</td></tr>
+          <tr><td>Optical V</td><td>Median 5 → simplified Kalman, R from baseline σ² (≈ 5 mV)²</td><td>Median 0.1 s → median 2 s (bubbles) → centred mean 0.5 s (built; see below)</td></tr>
           <tr><td>Pressure V</td><td>Median 5 → mean over whole pump cycles (1 s ≈ 12 cycles) → flow Kalman</td><td>Centred 1 s mean</td></tr>
           <tr><td>Hall</td><td>Pulses in a sliding 1 s window</td><td>Same, centred</td></tr>
           <tr><td>Temperature</td><td>EMA, τ ≈ 10 s</td><td>Mean over the run</td></tr>
@@ -311,7 +311,7 @@ check: f_OA + f_ICA ≈ 1  if the other outlets branch off
     <p>The same chain runs in the GUI after every recording and in <code>results/make_figures.py</code>, so every figure below comes from the code the demo uses.</p>
     <div class="chain">
       <div class="ch"><b>1 · Median</b><p>Running median over 0.1 s removes single-sample glitches.</p><span class="v">5 samples at 37 Hz</span></div>
-      <div class="ch"><b>2 · Bubbles out</b><p>A bubble makes the cell briefly <em>brighter</em>. Samples brighter than the 2 s running median by over 10% and 5 robust σ (from the MAD), ±0.2 s, are bridged with a straight line.</p><span class="v">one-sided, so dye is kept</span></div>
+      <div class="ch"><b>2 · Bubbles out</b><p>A bubble makes the cell briefly brighter for under a second; dye changes it over seconds. A 2 s running median removes the bubbles and keeps the pulse.</p><span class="v">bubbles still counted for the diagnosis</span></div>
       <div class="ch"><b>3 · Smooth</b><p>Centred 0.5 s running mean. Zero phase, so the pulse doesn't shift in time; pulses last 5–20 s, so its shape survives.</p><span class="v">was 0.25 s</span></div>
       <div class="ch"><b>4 · Absorbance</b><p>A = log₁₀(I₀/V), I₀ = mean of the first 5 s. A ratio, so LED brightness and gain cancel.</p><span class="v">c = F⁻¹(A), per cell</span></div>
       <div class="ch"><b>5 · Detect</b><p>A 1.5 s mean of A must stay above 3σ for at least 2 s. σ is measured about a straight line fitted through the baseline, so slow drift doesn't inflate it.</p><span class="v">threshold ≥ 0.002</span></div>
@@ -323,7 +323,7 @@ check: f_OA + f_ICA ≈ 1  if the other outlets branch off
         <ul>
           <li>It set the threshold at 5σ of the raw baseline. Bubbles and drift in the 5 s baseline inflated σ, so the line sat just above real pulses.</li>
           <li>A single noisy sample could decide detection either way.</li>
-          <li><b>Why not just a 2 s median filter?</b> It also removes bubbles, but it replaces every sample, so it flattens sharp peaks: on the 22:00 ICA pulse it gives a peak A of 1.77 against 1.89. Bubble removal uses the 2 s median only as a reference and replaces just the flagged samples (5–8% of them), so the dye pulse is left untouched.</li>
+          <li><b>Plain median vs one-sided bubble removal:</b> we also tried replacing only samples more than 10% brighter than the 2 s median. Classification came out identical. The one place they differed was the saturated 22:00 ICA pulse, where the one-sided filter kept dark noise spikes from a nearly black cell (peak A 1.89) and the median removed them (1.72). So the simpler plain median is used.</li>
           <li>After the change: <b>10 of 13</b> ICA pulses detected where the cell had light and the dye was aimed at the ICA or both (the old detector found 2 of the first 9). There were 2 false detections in 7 OA-aimed trials, both slow drifts in low-gain mode.</li>
         </ul>
       </div>
@@ -343,6 +343,8 @@ check: f_OA + f_ICA ≈ 1  if the other outlets branch off
         <figcaption>The OA cell after filtering, one 0.5 mL injection per catheter position. Aimed at the ICA, only a trace of dye reaches the OA.</figcaption></figure>
       <figure class="wide"><a class="shot" href="fig/ica_detection.png"><img src="fig/ica_detection.png" alt="Grid of ICA cell absorbance traces for every trial with light, each with its dashed detection threshold and the detected pulse shaded"></a>
         <figcaption>Step 5 on every ICA trace with light: the 1.5 s mean (colour = where the catheter was aimed), its own threshold (dashed) and the detected pulse (shaded). Misses: the "Both" trials at 20:36 and 21:09 and the ICA trial at 20:37. False detections: 21:39 and 22:33, OA-aimed, both low gain and drifting.</figcaption></figure>
+      <figure class="wide"><a class="shot" href="fig/median_vs_bubble.png"><img src="fig/median_vs_bubble.png" alt="Two traces filtered both ways: on the bubbly OA trace the plain median and the one-sided filter overlap; on the saturated ICA pulse the one-sided filter keeps a noise spike above the plateau and the median does not"></a>
+        <figcaption>Step 2 choice: a plain 2 s median against a one-sided filter that replaces only bright outliers. Same result on a bubbly trace (left); on a nearly black cell the one-sided filter keeps dark noise spikes (right). Classification is identical either way, so the plain median is used.</figcaption></figure>
     </div>
   </div>
 </section>
