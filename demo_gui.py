@@ -1,4 +1,4 @@
-"""Demo GUI: a simple view of the SimOne sensors for the live demo.
+"""SimOne SAYS (Sensors Assessing Your Skill): the demo GUI, a simple view of the SimOne sensors.
 
   1. Ready check: pump running, each branch primed (pump ripple on its pressure sensor),
      each optical cell lit and free of bubbles.
@@ -125,7 +125,7 @@ def bubble_fraction(volts):
 class DemoApp:
     def __init__(self, root):
         self.root = root
-        root.title("SimOne demo")
+        root.title("SimOne SAYS · Sensors Assessing Your Skill")
         self.ser = None
         self.stop = None
         self.events = queue.Queue()
