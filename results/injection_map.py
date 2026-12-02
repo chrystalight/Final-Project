@@ -26,6 +26,9 @@ STYLE = {"OA": ("#1f8a9a", "Simulated Expert"), "Both": ("#1f8a9a", "Simulated E
          "ICA": ("#7a3db8", "Simulated Novice")}
 
 fig, ax = plt.subplots(figsize=(8.5, 5.6))
+# regions: missed the OA (red), reached it but refluxed more than the expert (amber), good (green)
+ax.axvspan(XFLOOR * 0.5, THR, color="#f7dcd9", zorder=0)
+ax.fill_between([THR, 5], LIM, 10, color="#fbe9cc", zorder=0)
 ax.fill_between([THR, 5], FLOOR * 0.8, LIM, color="#dff2e3", zorder=0)
 ax.axvline(THR, color="0.35", ls="--", lw=1.2)
 ax.axhline(LIM, color="#1e7b3a", ls=":", lw=2)
