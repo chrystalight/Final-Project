@@ -59,6 +59,12 @@ LISTEN_S = 20.0           # listen this long after the press
 K_SIGMA = 5.0             # a pulse must rise above K_SIGMA x baseline noise ...
 A_MIN = {"oa": 0.004, "ica": 0.010}   # ... and above this floor
 NOISY = {"oa": 0.003, "ica": 0.010}   # baseline noise (sd of absorbance) above this is a concern
+# Cell health: a cell that isn't reading would show "no dye" and pass a bad injection, so each
+# injection checks both cells first. Not reading = dark (air / gain resistor off), flat (the raw
+# signal doesn't move at all: disconnected or stuck), or saturated (pinned at the ADC's top).
+FLAT_V = 0.0003           # raw baseline sd below ~2 ADC steps = not responding
+SAT_V = 4.0               # ADS1115 full scale at this gain is 4.096 V
+MISSING_FRAC = 0.5        # trainee OA peak under half the expert's with no ICA dye = dye unaccounted for
 OA_HIT_A = 0.036          # no benchmark yet: OA peak above this = dye reached the OA (22 labelled trials)
 OA_HIT_FRAC = 1 / 3       # with a benchmark: a hit needs at least 1/3 of the expert's OA peak
                           # (22 trials: misses reached at most 0.21x the expert, hits at least 0.50x)
@@ -603,7 +609,13 @@ class DemoApp:
                       "bubbles": bubble_fraction([raw[i] for i in post]),
                       "late": a[post[-1]] > 0.8 * max(a[i] for i in post) and max(a[i] for i in post) > max(K_SIGMA * sigma, A_MIN[k])}
             res[k]["span"] = pulse_span(t, a, post, res[k]["det"])
+            raw_sd = statistics.pstdev([raw[i] for i in pre])
+            res[k]["fault"] = ("dark" if i0 < CELL_DARK_V else "flat" if raw_sd < FLAT_V
+                               else "saturated" if i0 > SAT_V else None)
         oa, ica = res["oa"], res["ica"]
+        oa_ok, ica_ok = oa["fault"] is None, ica["fault"] is None
+        why = {"dark": "dark: air in the cell or gain resistor off", "flat": "flat: not responding",
+               "saturated": "saturated: pinned at the top of the ADC range"}
         b = self.bench if L["kind"] == "trainee" else None
         hit_level = max(OA_HIT_FRAC * b["oa_peak"] if b else (oa["det"] if L["kind"] == "expert" else OA_HIT_A),
                         oa["det"])
@@ -612,8 +624,12 @@ class DemoApp:
         limit = max(b["ica_reflux"], ica["det"]) if b else None
         res.update(hit_level=hit_level, limit=limit, reached=reached)
 
-        if not reached:
+        if not oa_ok:
+            position, pcol = "Position unknown: OA cell not reading", WARN
+        elif not reached:
             position, pcol = "Advanced past the OA", BAD
+        elif not ica_ok:
+            position, pcol = "Reached the OA (ICA cell not reading)", WARN
         elif ica_seen:
             position, pcol = "Aimed at both branches", WARN
         else:
@@ -624,9 +640,9 @@ class DemoApp:
             concerns.append("No dye seen in either cell: was the injection made within the 20 s?")
         for k, name in (("oa", "OA"), ("ica", "ICA")):
             r = res[k]
-            if r["I0"] < CELL_DARK_V:
-                concerns.append(f"{name} cell is dark ({r['I0'] * 1000:.0f} mV): air or gain resistor off, "
-                                f"so its reading isn't reliable")
+            if r["fault"]:
+                concerns.append(f"{name} cell NOT READING ({why[r['fault']]}; baseline {r['I0'] * 1000:.0f} mV): "
+                                f"its result can't be trusted")
             if r["bubbles"] > BUBBLE_FRAC:
                 concerns.append(f"Bubbles in the {name} cell during the injection ({r['bubbles']:.0%} of readings)")
             if r["sigma"] > NOISY[k]:
@@ -638,10 +654,16 @@ class DemoApp:
                 concerns.append(f"At injection time: {key.replace('_', ' ')}: {msg}")
         if L["kind"] == "trainee":
             concerns += [f"Conditions changed: {x}" for x in self.condition_issues(L["cond"])]
+        if b and oa_ok and ica_ok and oa["peak"] < MISSING_FRAC * b["oa_peak"] and not ica_seen:
+            concerns.append(f"The OA got only {oa['peak'] / b['oa_peak']:.0%} of the expert's dye, yet the ICA "
+                            f"saw none: the dye went somewhere, so check the ICA cell")
 
         self.n_inj += 1
         if L["kind"] == "expert":
-            if reached:
+            if not (oa_ok and ica_ok):
+                bad_cells = " and ".join(n for n, ok in (("OA", oa_ok), ("ICA", ica_ok)) if not ok)
+                quality, qcol = f"Benchmark NOT set: {bad_cells} cell not reading. Fix it and repeat", BAD
+            elif reached:
                 self.bench = {"oa_peak": oa["peak"], "ica_reflux": max(0.0, ica["peak"]),
                               "set_at": datetime.now().isoformat(timespec="seconds"), **L["cond"]}
                 self.save_benchmark(BENCH_DEFAULT, quiet=True)
@@ -654,6 +676,10 @@ class DemoApp:
                 quality, qcol = "Benchmark NOT set: no clear OA pulse. Repeat the expert injection", BAD
         elif not b:
             quality, qcol = "Quality: no benchmark yet", MUTED
+        elif not oa_ok:
+            quality, qcol = "UNVERIFIED: OA cell not reading", WARN
+        elif reached and not ica_ok:
+            quality, qcol = "UNVERIFIED: ICA cell not reading, so reflux can't be judged", WARN
         elif not reached:
             quality, qcol = "POOR: missed the OA", BAD
         elif ica["peak"] <= limit:
