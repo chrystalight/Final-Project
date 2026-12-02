@@ -21,8 +21,9 @@ EXP_PEAK = next(float(r["oa_peak_A"]) for r in rows if r["expert"] == "1")
 THR = 1 / 3            # a hit needs at least 1/3 of the expert's OA peak (as in demo_gui.py)
 FLOOR = 1e-3
 XFLOOR = 0.01
-STYLE = {"OA": ("#1f8a9a", "aimed at the OA"), "Both": ("#c0662b", "aimed at both branches"),
-         "ICA": ("#7a3db8", "advanced past the OA")}
+# Catheter advanced past the OA = simulated novice; aimed at the OA or at both = simulated expert
+STYLE = {"OA": ("#1f8a9a", "Simulated Expert"), "Both": ("#1f8a9a", "Simulated Expert"),
+         "ICA": ("#7a3db8", "Simulated Novice")}
 
 fig, ax = plt.subplots(figsize=(8.5, 5.6))
 ax.fill_between([THR, 5], FLOOR * 0.8, LIM, color="#dff2e3", zorder=0)
@@ -37,11 +38,11 @@ for r in rows:
         ax.plot(x, y, marker="*", ms=22, color=c, mec="black", mew=1.2, zorder=4)
         continue
     ax.plot(x, y, "o", ms=11, color=c if healthy else "white", mec=c, mew=2.2, zorder=3)
-for aim in ("OA", "Both", "ICA"):
+for aim in ("OA", "ICA"):
     c, lab = STYLE[aim]
     ax.plot([], [], "o", ms=11, color=c, mec=c, mew=2.2, label=lab)
 ax.plot([], [], "o", ms=11, color="white", mec="0.4", mew=2.2, label="ICA cell unreliable (low gain)")
-ax.plot([], [], "*", ms=16, color="#1f8a9a", mec="black", mew=1.2, label="expert's injection (sets the limit)")
+ax.plot([], [], "*", ms=16, color="#1f8a9a", mec="black", mew=1.2, label="Benchmarking Expert")
 ax.set_xscale("log")
 ax.set_yscale("log")
 ax.set_xlim(XFLOOR, 5)
