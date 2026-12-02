@@ -63,5 +63,6 @@ with open(OUT, "w", newline="") as f:
             row += [f"{z_oa:.5f}", f"{z_ica:.5f}"] if first else ["", ""]
             first = False
             w.writerow(row)
-print(f"wrote {OUT.relative_to(HERE)}: {t_now:.0f} s "
-      f"(dye arrives at about {25 + 8:.0f} s and {25 + 60 + 20 + 8:.0f} s)")
+print(f"wrote {OUT.relative_to(HERE)}: {t_now:.0f} s. Dye arrives at about {25 + 8:.0f} s and "
+      f"{25 + 60 + 20 + 8:.0f} s: press 'Expert injection' at about {25 + 2:.0f} s and "
+      f"'Trainee injection' at about {25 + 60 + 20 + 2:.0f} s.")
