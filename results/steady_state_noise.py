@@ -176,3 +176,47 @@ ax.spines[["top", "right"]].set_visible(False)
 fig.suptitle("Steady-state noise: 60 s, pump on, no dye (1 Dec 18:24)", x=0.01, ha="left", fontsize=12)
 fig.savefig(HERE / "steady_state_noise.png", dpi=150, bbox_inches="tight")
 print("wrote steady_state_noise.png")
+
+
+# ---- histograms: raw (top) vs filtered (bottom), detrended, with a Gaussian of the same sd ----
+def moments(y):
+    z = (y - y.mean()) / y.std()
+    return np.mean(z ** 3), np.mean(z ** 4) - 3
+
+
+fig, axes = plt.subplots(2, 5, figsize=(16, 6.2))
+for k, (name, s) in enumerate(sig.items()):
+    for row, key in enumerate(["raw", "filt"]):
+        ax = axes[row, k]
+        y, _ = detrend(s[key])
+        sd = y.std()
+        lim = max(4 * sd, np.percentile(np.abs(y), 99.5))
+        bins = np.linspace(-lim, lim, 50 if row == 0 else 30)
+        ax.hist(np.clip(y, -lim, lim), bins=bins, density=True, color=COL[name],
+                alpha=0.35 if row == 0 else 0.8, edgecolor="none")
+        g = np.linspace(-lim, lim, 300)
+        ax.plot(g, np.exp(-0.5 * (g / sd) ** 2) / (sd * math.sqrt(2 * math.pi)), color="0.2", lw=1)
+        sk, ku = moments(y)
+        ax.text(0.03, 0.97, f"sd {sd:.2g}\nskew {sk:+.1f}\nexcess kurt {ku:+.1f}", transform=ax.transAxes,
+                fontsize=8, va="top", color="0.25")
+        ax.set_yticks([])
+        ax.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(4, symmetric=True))
+        ax.tick_params(labelsize=8)
+        ax.spines[["top", "right", "left"]].set_visible(False)
+        if row == 0:
+            ax.set_title(name, fontsize=10)
+        else:
+            ax.set_xlabel(s["unit"], fontsize=8)
+axes[0, 0].set_ylabel("raw", fontsize=10)
+axes[1, 0].set_ylabel("filtered", fontsize=10)
+fig.suptitle("Steady-state noise distributions (detrended, edge bars hold everything beyond); "
+             "black line: Gaussian with the same sd",
+             x=0.01, ha="left", fontsize=12)
+fig.tight_layout()
+fig.savefig(HERE / "steady_state_noise_hist.png", dpi=150, bbox_inches="tight")
+print("wrote steady_state_noise_hist.png")
+for name, s in sig.items():
+    for key in ["raw", "filt"]:
+        y, _ = detrend(s[key])
+        sk, ku = moments(y)
+        print(f"{name:18} {key:4} sd {y.std():.3g}  skew {sk:+.2f}  excess kurtosis {ku:+.2f}")
