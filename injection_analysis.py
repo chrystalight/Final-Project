@@ -47,6 +47,8 @@ BUBBLE_S = 2.0   # bubbles: brighter than the 2 s running median by more than BU
 BUBBLE_FRAC = 0.03  # ... (and 5 robust sigma) are cut out and bridged by a straight line
 SMOOTH_S = 0.5   # then a running mean: smooths noise without shifting the pulse in time
 DETECT_S = 1.5   # detection looks at a 1.5 s running mean of the absorbance (pulses last seconds)
+LOW_GAIN_V = 0.1   # an OPT101 baseline under this means its 1 MOhm feedback isn't connected (low gain)
+DEAD_V = 0.005     # under this (about 25 ADC steps) the cell is too dark to use at all
 FLOW_SMOOTH_S = 1.0  # running mean on the pressure signal: averages out pump pulsation
 
 
@@ -264,7 +266,8 @@ def remove_bubbles(volts, rate, window_s=BUBBLE_S, frac=BUBBLE_FRAC, k=5.0, pad_
     trend = median_filter(volts, 2 * round(window_s * rate / 2) + 1)
     resid = [v - tr for v, tr in zip(volts, trend)]
     s = max(robust_sigma(resid), 1e-6)
-    bad = [r > max(k * s, frac * tr) for r, tr in zip(resid, trend)]
+    level = statistics.median(volts)  # so a dark stretch (dye at its peak) doesn't shrink the floor to 0
+    bad = [r > max(k * s, frac * max(tr, level)) for r, tr in zip(resid, trend)]
     pad = round(pad_s * rate)
     mask = [False] * n
     for i, b in enumerate(bad):
@@ -354,6 +357,7 @@ def analyze(times, volts, cal, injected_mL=None, flow_mL_min=None, flow_rel_unc=
         "stock_fraction": stock_fraction, "dye_injected_mL": dye_injected,
         "flow_mL_min": flow_mL_min, "detected": False, "warnings": [], "flow_source": None,
         "zero_V": zero_V, "bubble_fraction": bubble_frac,
+        "gain_mode": "dead" if i0 < DEAD_V else "low" if i0 < LOW_GAIN_V else "normal",
     }
     warn = res["warnings"].append
 
@@ -377,6 +381,12 @@ def analyze(times, volts, cal, injected_mL=None, flow_mL_min=None, flow_rel_unc=
         warn(f"Baseline drifted by {base_drift:+.4f} A within the baseline window; "
              "I0 may be off. Let the signal settle before recording.")
 
+    if res["gain_mode"] == "dead":
+        warn(f"The cell reads only {i0 * 1000:.1f} mV at baseline: too dark to use.")
+    elif res["gain_mode"] == "low":
+        warn(f"Low-gain mode: the cell reads {i0 * 1000:.0f} mV at baseline (normally ~1 V), so the "
+             "OPT101's 1 MOhm feedback resistor isn't connected. The detection threshold is set from "
+             "this trial's own noise, so detection still works; the dye amount is approximate.")
     if bubble_frac > 0.05:
         warn(f"{bubble_frac:.0%} of the samples were bubble spikes and were bridged over.")
 
