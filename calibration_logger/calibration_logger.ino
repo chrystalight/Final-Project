@@ -1,9 +1,10 @@
 // Calibration firmware for the OPT101 optical cells. Pairs with calibration_gui.py.
 //
 // Wiring: ADS1115 VDD=5V, GND, SDA=pin 20, SCL=pin 21, ADDR=GND (0x48)
-//         OPT101 #1 (OA)  OUT -> ADS1115 A0;  LED #1 (with resistor) on pin 8 -> GND
-//         OPT101 #2 (ICA) OUT -> ADS1115 A1;  LED #2 (with resistor) on pin 9 -> GND
-//         OA pressure sensor Vout -> ADS1115 A2 (for the injection test's flow)
+//         ADS1115 A0 = ICA OPT101 OUT    A1 = OA OPT101 OUT      (fixed wiring)
+//         ADS1115 A2 = OA pressure Vout  A3 = ICA pressure Vout
+//         LEDs (with resistors) on pins 8 and 9 -> GND, always on. Never feed the OPT101s
+//         more than 5 V: their output could then exceed the ADS1115's 5.3 V input limit.
 //
 // Serial protocol (115200 baud, newline-terminated):
 //   On boot             -> "READY"
