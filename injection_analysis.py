@@ -425,7 +425,10 @@ def analyze(times, volts, cal, injected_mL=None, flow_mL_min=None, flow_rel_unc=
             warn(f"No dye pulse found: the absorbance was above the threshold {threshold:.4f} for "
                  f"at most {longest:.1f} s; a dye pulse lasts at least {min_pulse_s:g} s.")
         return res
-    a, b = max(long_runs, key=lambda r: sum(A_det[r[0]:r[1] + 1]))
+    # The first pass: the earliest long run that reaches half the tallest one. Later runs are
+    # usually recirculated dye or wobble, not the bolus.
+    top = max(max(A_det[r[0]:r[1] + 1]) for r in long_runs)
+    a, b = next(r for r in long_runs if max(A_det[r[0]:r[1] + 1]) >= 0.5 * top)
     peak = max(range(a, b + 1), key=A.__getitem__)
     res["peak_index"] = peak
 
