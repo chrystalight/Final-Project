@@ -65,8 +65,10 @@ OA_HIT_FRAC = 1 / 3       # with a benchmark: a hit needs at least 1/3 of the ex
 
 # Conditions (vs the benchmark)
 TOL_T, TOL_HALL, TOL_FLOW = 1.0, 0.05, 0.10
-V0_DEFAULT = 2.455        # pressure sensors' pump-off zero (2 Dec); "Zero pressure" re-takes it
-SLOPE = ia.load_flow_calibration(ia.default_flow_calibration_paths()).slope
+# Flow exactly as injection_gui shows it: Q = slope x (V - zero), on a 1 s running mean of the
+# pressure voltage, no temperature correction. The zero is this session's pump-off reading
+# ("Zero pressure"), or the calibration's own zero until one is taken.
+FLOW_CAL = ia.load_flow_calibration(ia.default_flow_calibration_paths())
 T_CAL = ia.FLOW_CAL_TEMP_C
 K_HALL = 0.764            # Hall pulses/s per mL/min
 
@@ -129,7 +131,7 @@ class DemoApp:
         self.events = queue.Queue()
         self.lock = threading.Lock()
         self.buf = {k: collections.deque() for k in ["t"] + [n for n, _ in INPUTS]}
-        self.v0 = {"oa": V0_DEFAULT, "ica": V0_DEFAULT}
+        self.v0 = {"oa": None, "ica": None}     # None = the calibration's zero (as injection_gui)
         self.bench = None
         self.listen = None         # {"kind", "t_mark", "ready", "cond"} while listening
         self.n_inj = 0
@@ -213,13 +215,19 @@ class DemoApp:
         self.tabs.pack(side="left", fill="both", expand=True, padx=(10, 0))
         live = ttk.Frame(self.tabs)
         self.tabs.add(live, text="  Live  ")
-        self.fig = Figure(figsize=(7.5, 4.6), dpi=100)
-        self.ax_oa = self.fig.add_subplot(211)
-        self.ax_ica = self.fig.add_subplot(212, sharex=self.ax_oa)
+        self.fig = Figure(figsize=(7.5, 6.0), dpi=100)
+        self.ax_oa = self.fig.add_subplot(311)
+        self.ax_ica = self.fig.add_subplot(312, sharex=self.ax_oa)
+        self.ax_flow = self.fig.add_subplot(313, sharex=self.ax_oa)
+        self.ax_flow.set_ylabel("flow (mL/min)")
+        self.ax_flow.grid(alpha=0.3)
+        self.flow_lines = {"oa": self.ax_flow.plot([], [], color=C_OA, lw=2, label="OA")[0],
+                           "ica": self.ax_flow.plot([], [], color=C_ICA, lw=2, label="ICA")[0]}
+        self.ax_flow.legend(loc="upper left", fontsize=8, frameon=False)
         for ax, lab in ((self.ax_oa, "OA cell output (V)"), (self.ax_ica, "ICA cell output (V)")):
             ax.set_ylabel(lab)
             ax.grid(alpha=0.3)
-        self.ax_ica.set_xlabel("seconds ago")
+        self.ax_flow.set_xlabel("seconds ago")
         self.lines = {"oa": self.ax_oa.plot([], [], color=C_OA, lw=2)[0],
                       "ica": self.ax_ica.plot([], [], color=C_ICA, lw=2)[0]}
         self.base_lines = {"oa": self.ax_oa.axhline(float("nan"), color="0.5", lw=1),
@@ -391,10 +399,16 @@ class DemoApp:
         corr = mu(T_CAL) / mu(T) if temps else 1.0
         return hall, T, corr
 
+    def flow_series(self, volts, key):
+        """OA or ICA flow (mL/min) as injection_gui computes it: a 1 s running mean of the pressure
+        voltage, then Q = slope x (V - zero)."""
+        smooth = ia.moving_average(list(volts), max(1, round(ia.FLOW_SMOOTH_S * RATE_HZ)))
+        return [FLOW_CAL.flow(v, self.v0[key]) for v in smooth]
+
     def current_conditions(self, w):
-        hall, T, corr = self.flows(w)
-        oa = SLOPE * (statistics.fmean(w["oa_p"]) - self.v0["oa"]) * corr
-        ica = SLOPE * (statistics.fmean(w["ica_p"]) - self.v0["ica"]) * corr
+        hall, T, _corr = self.flows(w)
+        oa = FLOW_CAL.flow(statistics.fmean(w["oa_p"]), self.v0["oa"])
+        ica = FLOW_CAL.flow(statistics.fmean(w["ica_p"]), self.v0["ica"])
         return {"temp_C": T, "hall": hall, "oa_flow": oa, "ica_flow": ica}
 
     # ---------- main loop ----------
@@ -522,9 +536,10 @@ class DemoApp:
         return issues
 
     def update_conditions(self):
-        c = self.current_conditions(self.window(10.0))
-        self.live_var.set(f"Now: {c['temp_C']:.1f} °C · inlet {c['hall']:.0f} · OA {c['oa_flow']:.0f} · "
-                          f"ICA {c['ica_flow']:.0f} mL/min")
+        c = self.current_conditions(self.window(10.0))        # steadier, for the conditions check
+        now = self.current_conditions(self.window(1.4))       # the injection GUI monitor's averaging
+        self.live_var.set(f"Now: {c['temp_C']:.1f} °C · inlet {c['hall']:.0f} · OA {now['oa_flow']:.0f} · "
+                          f"ICA {now['ica_flow']:.0f} mL/min")
         if not self.bench:
             self.cond_lab.config(text="Set a benchmark to compare against", fg=MUTED)
             return
@@ -738,6 +753,13 @@ class DemoApp:
             lo, hi = min(v), max(v)
             pad = max((hi - lo) * 0.15, 0.002)
             ax.set_ylim(lo - pad, hi + pad)
+        flows = {k: self.flow_series(w[col], k) for k, col in (("oa", "oa_p"), ("ica", "ica_p"))}
+        for k, q in flows.items():
+            self.flow_lines[k].set_data(x, q)
+        lo = min(min(q) for q in flows.values())
+        hi = max(max(q) for q in flows.values())
+        pad = max((hi - lo) * 0.15, 2.0)
+        self.ax_flow.set_ylim(lo - pad, hi + pad)
         self.ax_oa.set_xlim(-30, 0)
         self.canvas.draw_idle()
 
