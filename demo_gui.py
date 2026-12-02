@@ -13,6 +13,8 @@
 Same Arduino firmware and wiring as injection_gui.py (calibration_logger.ino, "M" command):
   ADS A0 = ICA cell, A1 = OA cell, A2 = OA pressure, A3 = ICA pressure, 99 = Hall, 98 = tank temp.
 Close the injection GUI first (it holds the serial port).
+No hardware? "Replay a recording..." plays a saved trace through the same pipeline in real time
+(make one with make_replay.py: a good OA injection, then a poor one).
     python demo_gui.py
 """
 import collections
@@ -108,6 +110,7 @@ class DemoApp:
         self.armed_benchmark = False
         self.bench = None
         self.n_inj = 0
+        self.replaying = False
         self._build()
         self.refresh_ports()
         root.after(100, self.poll)
@@ -125,6 +128,11 @@ class DemoApp:
         self.conn_btn = ttk.Button(top, text="Connect and start", command=self.toggle)
         self.conn_btn.pack(side="left", padx=6)
         ttk.Button(top, text="Zero pressure (pump off)", command=self.zero_pressure).pack(side="left", padx=6)
+        self.replay_btn = ttk.Button(top, text="Replay a recording...", command=self.replay)
+        self.replay_btn.pack(side="left", padx=(12, 2))
+        self.speed_var = tk.StringVar(value="1x")
+        ttk.Combobox(top, textvariable=self.speed_var, values=("1x", "2x", "4x"), width=4,
+                     state="readonly").pack(side="left")
         # Display only: detection, the verdict and the ready check always use the filtered signals.
         self.filter_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(top, text="Filter the plot (median + mean)", variable=self.filter_var).pack(side="left", padx=6)
@@ -287,6 +295,67 @@ class DemoApp:
         except Exception as exc:
             self.events.put(("stopped", str(exc)))
 
+    # ---------- replay (no hardware) ----------
+    def replay(self):
+        if self.replaying:
+            self.stop.set()
+            return
+        if self.ser:
+            messagebox.showinfo("Replay", "Stop streaming from the Arduino first.")
+            return
+        path = filedialog.askopenfilename(initialdir=HERE / "replay", title="Recording to replay",
+                                          filetypes=[("Recordings", "*.csv")])
+        if not path:
+            return
+        try:
+            rows = list(csv.DictReader(open(path, newline="")))
+            cols = {"ica_cell": "ads_A0_V", "oa_cell": "ads_A1_V", "oa_p": "ads_A2_V", "ica_p": "ads_A3_V",
+                    "hall": "hall_pulses", "temp": "tank_temp_C"}
+            missing = [c for c in ["time_s"] + list(cols.values()) if c not in rows[0]]
+            if missing:
+                raise ValueError("missing columns: " + ", ".join(missing))
+            data = [(float(r["time_s"]), {k: float(r[c]) if r[c] else float("nan") for k, c in cols.items()})
+                    for r in rows]
+            for key, col in (("oa", "pressure_zero_V"), ("ica", "ica_pressure_zero_V")):
+                if rows[0].get(col):
+                    self.v0[key] = float(rows[0][col])     # the recording's own pump-off zero
+        except Exception as exc:
+            messagebox.showerror("Replay", f"Couldn't read {path}: {exc}")
+            return
+        with self.lock:
+            for d in self.buf.values():
+                d.clear()
+        self.base, self.state, self.inj, self.above_since = None, "idle", None, None
+        self.pos_lab.config(text="")
+        self.qual_lab.config(text="")
+        self.detail_var.set("")
+        self.replaying = True
+        self.stop = threading.Event()
+        speed = float(self.speed_var.get().rstrip("x"))
+        self.replay_btn.config(text="Stop replay")
+        self.conn_btn.config(state="disabled")
+        self.conn_var.set(f"Replaying {Path(path).name} at {speed:g}x")
+        threading.Thread(target=self._replay, args=(data, speed, self.stop), daemon=True).start()
+
+    def _replay(self, data, speed, stop):
+        """Feed the recording into the buffer at its own pace (divided by speed)."""
+        names = [n for n, _ in INPUTS]
+        t0, start = data[0][0], time.monotonic()
+        for t, vals in data:
+            if stop.is_set():
+                break
+            wait = (t - t0) / speed - (time.monotonic() - start)
+            if wait > 0:
+                time.sleep(wait)
+            with self.lock:
+                self.buf["t"].append(t)
+                for n in names:
+                    self.buf[n].append(vals[n])
+                while self.buf["t"] and self.buf["t"][0] < t - KEEP_S:
+                    for d in self.buf.values():
+                        d.popleft()
+        self.events.put(("stopped", None))
+
     # ---------- data access ----------
     def window(self, seconds):
         """The last `seconds` of every input, as lists."""
@@ -330,6 +399,12 @@ class DemoApp:
                     self.conn_var.set("Not connected")
                     messagebox.showerror("Connection", arg)
                 elif kind == "stopped":
+                    if self.replaying:
+                        self.replaying = False
+                        self.replay_btn.config(text="Replay a recording...")
+                        self.conn_btn.config(state="normal")
+                        self.conn_var.set("Replay finished" + (f" ({arg})" if arg else ""))
+                        continue
                     if self.ser:
                         self.ser.close()
                     self.ser = None
