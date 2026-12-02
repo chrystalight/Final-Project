@@ -381,13 +381,13 @@ check: f_OA + f_ICA ≈ 1  if the other outlets branch off
     </div>
     <div class="two" style="margin-top:28px">
       <figure><a class="shot" href="fig/catheter_size.png"><img src="fig/catheter_size.png" alt="OA cell peak absorbance for injections aimed at both branches: small catheter 0.057 to 0.38, large catheter 0.017 to 0.079 with two below the OA threshold"></a>
-        <figcaption>Aimed at both branches, the large catheter delivered much less dye to the OA: peaks of 0.017–0.079 against 0.057–0.38 with the small one, despite up to twice the dose.</figcaption></figure>
+        <figcaption>Aimed at both branches, the large-catheter OA peaks were lower: 0.015–0.072 against 0.056–0.38 with the small one. But the OA cell was in low-gain mode for three of the four large-catheter trials, so this comparison is confounded.</figcaption></figure>
       <div>
-        <h3>The catheter changes where the dye goes</h3>
+        <h3>Does the catheter change where the dye goes? Not settled</h3>
         <ul>
-          <li>With the large catheter (0.5–1 mL, all aimed at both branches), two of four OA peaks fell <b>below</b> the OA threshold the small catheter set. Most of the bolus went down the ICA.</li>
-          <li>So "aimed at both" doesn't fix the split; the catheter size does too. That is why these four are kept out of the classifier, which was trained on small-catheter injections.</li>
-          <li>Plausible cause: the larger catheter takes up more of the vessel at the OA origin, so less flow, and less dye, turns into the OA.</li>
+          <li>With the large catheter (0.5–1 mL, all aimed at both branches), the OA peaks were lower, and two fell below the small-catheter OA threshold.</li>
+          <li><b>Confounded:</b> the OA cell dropped into low-gain mode (11–15 mV baseline) for 22:57, 22:58 and 23:01, exactly those low peaks. The one large-catheter trial with a normal OA cell (22:52) peaked at 0.072, inside the small-catheter range.</li>
+          <li>A larger catheter could plausibly divert dye from the OA by obstructing its origin, but these trials can't separate that from the gain fault. The four are kept out of the classifier.</li>
           <li><b>The flow transient is not settled.</b> One large-catheter trial (22:52) showed a +11 mL/min ICA flow rise about 1 s before the dye arrived, but small-catheter trials show bumps of similar size (up to 5.6× noise). In 23:01 both branch flows jumped by 25 mL/min and stayed there while the inlet Hall rate didn't change, which points to the catheter moving or a pressure change, not the bolus itself.</li>
         </ul>
       </div>
