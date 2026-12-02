@@ -49,14 +49,15 @@ from calibration_gui import (BAUD, LivePlot, PlotCanvas, draw_axes, filename_par
 
 DATA_DIR = ia.HERE / "injection_data"
 LOG_FIELDS = [
-    "analysed_at", "trace", "channel", "injected_mL", "stock", "stock_fraction", "flow_source",
+    "analysed_at", "trace", "catheter_aim", "channel", "injected_mL", "stock", "stock_fraction", "flow_source",
     "flow_mL_min", "flow_unc_pct", "pressure_zero_V", "mean_flow_mL_min", "sd_mean_flow",
     "baseline_s", "I0_V", "sigma_base_A", "pulse_start_s", "pulse_end_s", "peak_fraction",
     "integral_s", "sd_integral_s", "dye_mL", "sd_dye_mL", "dye_density_g_mL", "dye_mg",
     "recovery", "sd_recovery", "implied_flow_mL_min", "sd_implied_flow", "above_range",
     "calibration_files", "flow_calibration_files", "warnings",
 ]  # sd_ columns are 1σ
-LOG_NAME = "injection_log_v2.csv"  # new columns, so a new file next to the old injection_log.csv
+LOG_NAME = "injection_log_v3.csv"  # new columns (catheter_aim), so a new file next to the older logs
+CATHETER_AIMS = ("ICA", "OA", "Both")  # where the catheter tip points: the class label of each injection
 MAX_DURATION_S = 1800   # the firmware's limit (30 min)
 INJECT_DELAY_S = 0.5    # prompt a little after the baseline window ends
 RATE_ONE_HZ = 155.5     # sample rate the firmware achieves on one input, for sizing the live filters
@@ -420,6 +421,14 @@ class InjectionApp:
         ttk.Entry(setup, textvariable=self.ica_flow_var, width=8).grid(row=5, column=4, sticky="w", **pad)
         ttk.Label(setup, text="(blank = from the ICA pressure sensor below)",
                   foreground=NOTE).grid(row=5, column=5, columnspan=4, sticky="w")
+        ttk.Label(setup, text="Catheter aimed at", font=("TkDefaultFont", 10, "bold")).grid(
+            row=7, column=0, sticky="w", **pad)
+        self.aim_var = tk.StringVar()
+        ttk.Combobox(setup, textvariable=self.aim_var, values=list(CATHETER_AIMS), width=8,
+                     state="readonly").grid(row=7, column=1, sticky="w", **pad)
+        ttk.Label(setup, text="(set before every recording: it goes in the file name and the log, "
+                              "and is the label the classifier learns from)", foreground=NOTE).grid(
+            row=7, column=2, columnspan=7, sticky="w", **pad)
         ttk.Label(setup, text="ICA pressure").grid(row=6, column=0, sticky="w", **pad)
         self.ica_pressure_var = tk.StringVar(value="ADS A3")
         self.ica_pressure_var.trace_add("write", lambda *_: (self.show_zero(), self.source_changed()))
@@ -1041,6 +1050,10 @@ class InjectionApp:
                 "No calibration", f"There's no calibration for {self.channel_var.get()}, so the "
                 "trace can be recorded and saved but not analysed. Record anyway?"):
             return
+        if self.aim_var.get() not in CATHETER_AIMS:
+            messagebox.showerror("Catheter aimed at", "Pick where the catheter is aimed (ICA, OA or "
+                                                      "Both) before recording.")
+            return
         pch = self.pressure_channel()
         if pch is not None and self.flow_cal is None and not inputs["flow"] and not messagebox.askokcancel(
                 "No flow calibration", "There's no flow calibration, so the pressure is recorded "
@@ -1049,7 +1062,7 @@ class InjectionApp:
 
         self.recording = {"channel": self.channel_var.get(), "duration": duration,
                           "cal_channel": cal_channel_for(self.channel_var.get(), "A0"),
-                          "baseline": inputs["baseline"], "injected_text": self.injected_var.get().strip(),
+                          "baseline": inputs["baseline"], "aim": self.aim_var.get(), "injected_text": self.injected_var.get().strip(),
                           "folder": Path(self.dir_var.get()), "pressure": pch, "zero_V": self.zero_V,
                           "ica_zero_V": self.ica_zero_V if self.ica_pressure_channel() is not None else None}
         for widget in (self.record_btn, self.connect_btn, self.open_btn, self.reanalyse_btn, self.zero_btn,
@@ -1150,7 +1163,7 @@ class InjectionApp:
         rec = self.recording
         injected = filename_part(rec["injected_text"]) or "unknown"
         stamp = datetime.now()
-        name = f"{rec['cal_channel']}_inject_{injected}mLdye_{stamp:%Y%m%d-%H%M%S}.csv"
+        name = f"{rec['cal_channel']}_inject_{injected}mLdye_aim-{rec['aim']}_{stamp:%Y%m%d-%H%M%S}.csv"
         volts = cols[SOURCES[rec["channel"]][0]]
         press = cols[f"ads_A{rec['pressure']}_V"] if rec["pressure"] is not None else None
         # Keep the data in memory first, so a failed save never loses it.
@@ -1580,6 +1593,7 @@ class InjectionApp:
             writer.writerow({
                 "analysed_at": datetime.now().isoformat(timespec="seconds"),
                 "trace": trace_path.name,
+                "catheter_aim": next((a for a in CATHETER_AIMS if f"_aim-{a}_" in trace_path.name), ""),
                 "channel": label or self.channel_var.get(),
                 "injected_mL": inputs["injected"] or "",
                 "stock": inputs["stock"],
