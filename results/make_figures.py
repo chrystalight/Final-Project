@@ -100,7 +100,8 @@ fig.savefig(HERE / "oa_peak_by_aim.png")
 fig, ax = plt.subplots(figsize=(7, 4.5), dpi=150)
 for a, key in {"ICA": "205144", "Both": "210920", "OA": "211338"}.items():
     tr = next(t for t in trials if key in t["file"])
-    ax.plot(tr["t"], tr["OA"]["A"], color=COL[a], lw=2, label=f"aimed at {a}")
+    ax.plot(tr["t"], tr["OA"]["A"], color=COL[a], lw=2,
+            label="advanced past the OA" if a == "ICA" else f"aimed at {a}")
 ax.axvspan(0, 5, color="#ddd", alpha=0.6)
 ax.text(2.5, ax.get_ylim()[1] * 0.95, "baseline", ha="center", va="top", fontsize=9)
 ax.axhline(0, color="k", lw=0.6)
