@@ -50,17 +50,10 @@ for ax, y, y0, tol, f, lab, c in ((axs[0], Tw, T0, TOL_T, flag_T, "tank temperat
     ax.plot(tm[f], y[f], "o", color="#b03a2e", ms=4)
     ax.set_ylabel(lab)
     ax.spines[["top", "right"]].set_visible(False)
-axs[0].text(REF_S / 2, axs[0].get_ylim()[1], "expert sets\nthe standard", ha="center", va="top", fontsize=9, color="#2a4d80")
-axs[0].text(tm[-1], T0 + TOL_T, f"  ±{TOL_T:g} °C", va="center", fontsize=9, color="0.4")
-axs[1].text(tm[-1], Q0 + TOL_Q * Q0, f"  ±{TOL_Q * 100:g}%", va="center", fontsize=9, color="0.4")
 tf = first(flag)
 for ax in axs:
     ax.axvline(tf, color="#b03a2e", lw=1.2)
-axs[0].annotate(f"FLAG at {tf:.0f} s:\nconditions changed", xy=(tf, T0 + TOL_T), xytext=(tf - 150, T0 + 3.5),
-                fontsize=10, color="#b03a2e", fontweight="bold", arrowprops=dict(arrowstyle="->", color="#b03a2e"))
-axs[1].set_xlabel("time (s)  ·  warm water poured into the tank partway through")
-fig.suptitle("The system notices when conditions drift from the expert's", x=0.01, ha="left",
-             fontsize=13, fontweight="bold")
+axs[1].set_xlabel("time (s)")
 fig.tight_layout()
 fig.savefig(HERE / "condition_monitor.png", dpi=160)
 print("wrote results/condition_monitor.png")
