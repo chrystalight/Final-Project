@@ -100,6 +100,21 @@ def live_filter(volts):
     return ia.moving_average(v, max(1, round(ia.SMOOTH_S * RATE_HZ)))
 
 
+def pulse_span(t, a, post, det, smooth_s=1.5, min_s=1.0):
+    """The detected pulse: where a 1.5 s running mean of the absorbance stays above the detection
+    level, taking the run around its highest point after the press. None if no run lasts min_s."""
+    m = ia.moving_average(list(a), max(1, round(smooth_s * RATE_HZ)))
+    ip = max(post, key=lambda i: m[i])
+    if m[ip] <= det:
+        return None
+    i0 = i1 = ip
+    while i0 > post[0] and m[i0 - 1] > det:
+        i0 -= 1
+    while i1 < post[-1] and m[i1 + 1] > det:
+        i1 += 1
+    return (t[i0], t[i1]) if t[i1] - t[i0] >= min_s else None
+
+
 def bubble_fraction(volts):
     med = ia.median_filter(list(volts), odd(2.0 * RATE_HZ))
     return sum(1 for a, m in zip(volts, med) if a > BUBBLE_JUMP * m) / max(1, len(volts))
@@ -572,6 +587,7 @@ class DemoApp:
                       "peak": max(a[i] for i in post), "t_peak": t[max(post, key=lambda i: a[i])],
                       "bubbles": bubble_fraction([raw[i] for i in post]),
                       "late": a[post[-1]] > 0.8 * max(a[i] for i in post) and max(a[i] for i in post) > max(K_SIGMA * sigma, A_MIN[k])}
+            res[k]["span"] = pulse_span(t, a, post, res[k]["det"])
         oa, ica = res["oa"], res["ica"]
         b = self.bench if L["kind"] == "trainee" else None
         hit_level = max(OA_HIT_FRAC * b["oa_peak"] if b else (oa["det"] if L["kind"] == "expert" else OA_HIT_A),
@@ -659,13 +675,19 @@ class DemoApp:
             r = res[k]
             ax.axvspan(-BASE_S, 0, color="#dfe8f5", zorder=0)
             ax.axhline(0, color="0.6", lw=0.8)
-            ax.plot(t, r["A"], color=c, lw=2)
+            if r["span"]:
+                ax.axvspan(*r["span"], color=c, alpha=0.18, zorder=0)   # the detected pulse
+            ax.plot(t, [max(0.0, x) for x in r["A"]], color=c, lw=2)    # negative absorbance clipped
+            ax.set_ylim(bottom=0)
             ax.axhline(r["det"], color="0.4", ls="--", lw=1)
             ax.set_ylabel(lab)
             ax.grid(alpha=0.3)
         ax1.axhline(res["hit_level"], color=GOOD, ls=":", lw=2)
         if res["limit"] is not None:
             ax2.axhline(res["limit"], color=BAD, ls=":", lw=2)
+        # scale each panel to show its trace and its reference lines (noise alone looks small)
+        for ax, k, extra in ((ax1, "oa", res["hit_level"]), (ax2, "ica", res["limit"] or 0)):
+            ax.set_ylim(0, 1.25 * max(max(res[k]["A"]), res[k]["det"], extra))
         ax2.set_xlabel("seconds after the button press")
         ax2.set_xlim(-BASE_S, LISTEN_S)
         fig.tight_layout()
