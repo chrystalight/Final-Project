@@ -46,7 +46,7 @@ for ax, y, lab, col, a in ((axs[0], detrend(raw), "Raw", "#9aa5c4", 0.9), (axs[1
     g = np.linspace(-LIM, LIM, 400)
     ax.plot(g * 1000, np.exp(-0.5 * (g / sd) ** 2) / (sd * math.sqrt(2 * math.pi)) / 1000, color="0.15", lw=1.3,
             label="Gaussian, same sd")
-    ax.set_title(f"{lab}: sd {sd * 1000:.2f}×10⁻³,  excess kurtosis {ku:+.1f}", loc="left", fontsize=11)
+    ax.set_title(f"{lab}: sd {sd * 1000:.2f}×10⁻³", loc="left", fontsize=11)
     ax.set_xlabel("absorbance deviation (×10⁻³)")
     ax.set_yticks([])
     ax.spines[["top", "right", "left"]].set_visible(False)
