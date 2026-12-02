@@ -38,8 +38,7 @@ ax.plot(V, Q, "o", color="#0b1f4b", ms=8, mfc="white", mew=2, zorder=3, label=f"
 vv = np.linspace(fc.v0, max(V.max(), fc.v0) + 0.05, 50)
 ax.plot(vv, fc.flow(vv), color="#0b1f4b", lw=2,
         label=f"fit: Q = {fc.slope:.0f}·(V − {fc.v0:.3f}), R² = {fc.r2:.3f}")
-for D, ls, lab in ((1.66e-3, "--", "Hagen–Poiseuille, as-printed bore 1.66 mm"),
-                   (2.00e-3, ":", "Hagen–Poiseuille, designed bore 2.00 mm")):
+for D, ls, lab in ((1.66e-3, "--", "Hagen–Poiseuille, as-printed bore 1.66 mm"),):
     k = 1 / (pa_per_mlmin(D) / SENS)   # mL/min per V
     ax.plot(vv, k * (vv - fc.v0), ls, color="#c0662b", lw=1.6, label=lab)
 ax.set_xlabel("OA pressure sensor (V)")
