@@ -40,6 +40,7 @@ DEFAULT_CAL_DIR = HERE / "calibration_data" / "dilution_series_20261130-133439"
 # The OA pressure sensor against timed volume collection, 30 Nov 2026.
 FLOW_CAL_DIR = HERE / "flow_calibration" / "flow_data"
 FLOW_SUMMARY_STEM = "flow_calibration_summary"
+FLOW_CAL_TEMP_C = 22.631  # water temperature during the 30 Nov flow calibration (external thermometer)
 
 # Filter settings, shared with the live display in injection_gui.py.
 MEDIAN_S = 0.1   # running median: removes spikes (bubbles) shorter than about half of this
