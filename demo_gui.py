@@ -126,6 +126,9 @@ class DemoApp:
         self.conn_btn = ttk.Button(top, text="Connect and start", command=self.toggle)
         self.conn_btn.pack(side="left", padx=6)
         ttk.Button(top, text="Zero pressure (pump off)", command=self.zero_pressure).pack(side="left", padx=6)
+        # Display only: detection, the verdict and the ready check always use the filtered signals.
+        self.filter_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(top, text="Filter the plot (median + mean)", variable=self.filter_var).pack(side="left", padx=6)
         self.conn_var = tk.StringVar(value="Not connected")
         ttk.Label(top, textvariable=self.conn_var, foreground=MUTED).pack(side="left", padx=8)
 
@@ -582,8 +585,9 @@ class DemoApp:
         w = self.window(30.0)
         t_end = w["t"][-1]
         x = [t - t_end for t in w["t"]]
+        filt = self.filter_var.get()
         for k, col, ax in (("oa", "oa_cell", self.ax_oa), ("ica", "ica_cell", self.ax_ica)):
-            a = absorbance(self.base["I0"][k], live_filter(w[col]))
+            a = absorbance(self.base["I0"][k], live_filter(w[col]) if filt else w[col])
             self.lines[k].set_data(x, a)
             thr = self.threshold(k)
             self.thr_lines[k].set_ydata([thr, thr])
