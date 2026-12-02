@@ -466,6 +466,12 @@ class InjectionApp:
                                       state="disabled")
         self.reanalyse_btn.pack(side="left", padx=4)
         self.save_as_btn.pack(side="left", padx=4)
+        ttk.Label(controls, text="Bubble filter").pack(side="left", padx=(12, 2))
+        self.bubble_var = tk.StringVar(value=next(k for k, v in ia.BUBBLE_MODES.items() if v == ia.BUBBLE_MODE))
+        bubble_box = ttk.Combobox(controls, textvariable=self.bubble_var, values=list(ia.BUBBLE_MODES),
+                                  width=34, state="readonly")
+        bubble_box.pack(side="left")
+        bubble_box.bind("<<ComboboxSelected>>", self.bubble_mode_changed)
         self.prompt_var = tk.StringVar()
         self.prompt = ttk.Label(controls, textvariable=self.prompt_var, font=("TkDefaultFont", 16, "bold"))
         self.prompt.pack(side="left", padx=16)
@@ -1406,6 +1412,12 @@ class InjectionApp:
         self.reanalyse_btn.config(state="normal")
         self.progress_var.set(f"Opened {path.name}")
         self.analyse()
+
+    def bubble_mode_changed(self, _event=None):
+        """Switch the bubble filter used by the analysis (sanity check) and re-analyse."""
+        ia.BUBBLE_MODE = ia.BUBBLE_MODES[self.bubble_var.get()]
+        if self.trace:
+            self.analyse()
 
     def analyse(self):
         if not self.trace:

@@ -46,6 +46,14 @@ FLOW_CAL_TEMP_C = 22.631  # water temperature during the 30 Nov flow calibration
 MEDIAN_S = 0.1   # running median: removes spikes (bubbles) shorter than about half of this
 BUBBLE_S = 2.0   # running median that removes bubbles (spikes up to ~1 s long)
 BUBBLE_FRAC = 0.10  # bubble count for the diagnosis: samples >10% brighter than that median
+# Which bubble filter analyze() uses (switchable in the injection GUI, for sanity checks):
+#   "median": a plain 2 s running median (since 23:18 on 1 Dec, the current default)
+#   "bridge": cut out samples >3% brighter than the 2 s median and bridge them with a line
+#             (the filter in use before the 23:00 changes on 1 Dec)
+#   "off":    no bubble step (0.1 s median and 0.5 s mean only)
+BUBBLE_MODES = {"2 s median (current)": "median", "bubble bridging (before 23:00, 1 Dec)": "bridge",
+                "no bubble filter": "off"}
+BUBBLE_MODE = "median"
 SMOOTH_S = 0.5   # then a running mean: smooths noise without shifting the pulse in time
 DETECT_S = 1.5   # detection looks at a 1.5 s running mean of the absorbance (pulses last seconds)
 LOW_GAIN_V = 0.1   # an OPT101 baseline under this means its 1 MOhm feedback isn't connected (low gain)
@@ -334,8 +342,12 @@ def analyze(times, volts, cal, injected_mL=None, flow_mL_min=None, flow_rel_unc=
     # Bubbles: a 2 s running median. (A one-sided version that replaced only bright outliers
     # gave identical results but kept dark noise spikes on a saturated cell, so the plain
     # median is used.) remove_bubbles is kept only to count the bubbles for the diagnosis.
-    _, bubble_frac = remove_bubbles(filtered, rate)
-    filtered = median_filter(filtered, 2 * round(BUBBLE_S * rate / 2) + 1)
+    if BUBBLE_MODE == "bridge":
+        filtered, bubble_frac = remove_bubbles(filtered, rate, frac=0.03)
+    else:
+        _, bubble_frac = remove_bubbles(filtered, rate)
+        if BUBBLE_MODE == "median":
+            filtered = median_filter(filtered, 2 * round(BUBBLE_S * rate / 2) + 1)
     smooth = moving_average(filtered, max(1, round(smooth_s * rate)))
 
     base = [i for i in range(n) if times[i] - times[0] < baseline_s]
