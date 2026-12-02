@@ -13,8 +13,8 @@
 Same Arduino firmware and wiring as injection_gui.py (calibration_logger.ino, "M" command):
   ADS A0 = ICA cell, A1 = OA cell, A2 = OA pressure, A3 = ICA pressure, 99 = Hall, 98 = tank temp.
 Close the injection GUI first (it holds the serial port).
-No hardware? "Replay a recording..." plays a saved trace through the same pipeline in real time
-(make one with make_replay.py: a good OA injection, then a poor one).
+No hardware? "Load expert trial..." / "Load trainee trial..." run the same analysis on a saved
+recording (demo_trials/ holds a good expert injection and three trainee injections).
     python demo_gui.py
 """
 import collections
@@ -105,7 +105,6 @@ class DemoApp:
         root.title("SimOne demo")
         self.ser = None
         self.stop = None
-        self.replaying = False
         self.events = queue.Queue()
         self.lock = threading.Lock()
         self.buf = {k: collections.deque() for k in ["t"] + [n for n, _ in INPUTS]}
@@ -131,11 +130,6 @@ class DemoApp:
         self.conn_btn = ttk.Button(top, text="Connect and start", command=self.toggle)
         self.conn_btn.pack(side="left", padx=6)
         ttk.Button(top, text="Zero pressure (pump off)", command=self.zero_pressure).pack(side="left", padx=6)
-        self.replay_btn = ttk.Button(top, text="Replay a recording...", command=self.replay)
-        self.replay_btn.pack(side="left", padx=(12, 2))
-        self.speed_var = tk.StringVar(value="1x")
-        ttk.Combobox(top, textvariable=self.speed_var, values=("1x", "2x", "4x"), width=4,
-                     state="readonly").pack(side="left")
         self.filter_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(top, text="Filter the live plot", variable=self.filter_var).pack(side="left", padx=8)
         self.conn_var = tk.StringVar(value="Not connected")
@@ -169,6 +163,10 @@ class DemoApp:
         self.expert_btn.pack(side="left", ipadx=8, ipady=4)
         self.trainee_btn = ttk.Button(brow, text="Trainee injection", command=lambda: self.mark("trainee"))
         self.trainee_btn.pack(side="left", padx=8, ipadx=8, ipady=4)
+        lrow = ttk.Frame(inj)
+        lrow.pack(fill="x", pady=(6, 0))
+        ttk.Button(lrow, text="Load expert trial...", command=lambda: self.load_trial("expert")).pack(side="left")
+        ttk.Button(lrow, text="Load trainee trial...", command=lambda: self.load_trial("trainee")).pack(side="left", padx=8)
         self.listen_var = tk.StringVar(value="")
         tk.Label(inj, textvariable=self.listen_var, font=("Segoe UI", 15, "bold"), fg=WARN,
                  anchor="w").pack(fill="x", pady=(6, 0))
@@ -299,15 +297,14 @@ class DemoApp:
         except Exception as exc:
             self.events.put(("stopped", str(exc)))
 
-    # ---------- replay (no hardware) ----------
-    def replay(self):
-        if self.replaying:
-            self.stop.set()
+    # ---------- saved trials (no hardware) ----------
+    def load_trial(self, kind):
+        """Evaluate a saved recording as an expert or trainee injection. Injection-GUI traces start
+        with a 5 s baseline (the injection follows at ~5.5 s), so the 'press' is at 5 s; demo_data
+        traces are saved with the press at 0 s."""
+        if self.listen:
             return
-        if self.ser:
-            messagebox.showinfo("Replay", "Stop streaming from the Arduino first.")
-            return
-        path = filedialog.askopenfilename(initialdir=HERE / "replay", title="Recording to replay",
+        path = filedialog.askopenfilename(initialdir=HERE / "demo_trials", title=f"Load a {kind} trial",
                                           filetypes=[("Recordings", "*.csv")])
         if not path:
             return
@@ -318,37 +315,29 @@ class DemoApp:
             missing = [c for c in ["time_s"] + list(cols.values()) if c not in rows[0]]
             if missing:
                 raise ValueError("missing columns: " + ", ".join(missing))
-            data = [(float(r["time_s"]), {k: float(r[c]) if r[c] else float("nan") for k, c in cols.items()})
-                    for r in rows]
+            d = {"t": [float(r["time_s"]) for r in rows]}
+            for k, c in cols.items():
+                d[k] = [float(r[c]) if r[c] else float("nan") for r in rows]
             for key, col in (("oa", "pressure_zero_V"), ("ica", "ica_pressure_zero_V")):
                 if rows[0].get(col):
                     self.v0[key] = float(rows[0][col])     # the recording's own pump-off zero
         except Exception as exc:
-            messagebox.showerror("Replay", f"Couldn't read {path}: {exc}")
+            messagebox.showerror("Load trial", f"Couldn't read {path}: {exc}")
             return
-        with self.lock:
-            for d in self.buf.values():
-                d.clear()
-        self.listen = None
-        self.listen_var.set("")
-        self.replaying = True
-        self.stop = threading.Event()
-        speed = float(self.speed_var.get().rstrip("x"))
-        self.replay_btn.config(text="Stop replay")
-        self.conn_btn.config(state="disabled")
-        self.conn_var.set(f"Replaying {Path(path).name} at {speed:g}x")
-        threading.Thread(target=self._replay, args=(data, speed, self.stop), daemon=True).start()
-
-    def _replay(self, data, speed, stop):
-        t0, start = data[0][0], time.monotonic()
-        for t, vals in data:
-            if stop.is_set():
-                break
-            wait = (t - t0) / speed - (time.monotonic() - start)
-            if wait > 0:
-                time.sleep(wait)
-            self._append(t, vals)
-        self.events.put(("stopped", None))
+        tm = 0.0 if d["t"][0] < 0 else BASE_S
+        keep = [i for i, t in enumerate(d["t"]) if tm - BASE_S <= t <= tm + LISTEN_S]
+        d = {k: [v[i] for i in keep] for k, v in d.items()}
+        pre = {k: [v[i] for i, t in enumerate(d["t"]) if t < tm] for k, v in d.items()}
+        if len(pre["t"]) < RATE_HZ:
+            messagebox.showerror("Load trial", "The recording has no baseline before the injection.")
+            return
+        if kind == "trainee" and not self.bench:
+            if not messagebox.askokcancel("No benchmark", "There's no expert benchmark yet, so quality "
+                                                          "can't be judged. Analyse anyway?"):
+                return
+        L = {"kind": kind, "t_mark": tm, "ready": self.ready_check(pre),
+             "cond": self.current_conditions(pre), "source": Path(path).name}
+        self.analyse(L, d)
 
     # ---------- data access ----------
     def window(self, seconds):
@@ -403,12 +392,6 @@ class DemoApp:
                     self.conn_var.set("Not connected")
                     messagebox.showerror("Connection", arg)
                 elif kind == "stopped":
-                    if self.replaying:
-                        self.replaying = False
-                        self.replay_btn.config(text="Replay a recording...")
-                        self.conn_btn.config(state="normal")
-                        self.conn_var.set("Replay finished" + (f" ({arg})" if arg else ""))
-                        continue
                     if self.ser:
                         self.ser.close()
                     self.ser = None
@@ -510,11 +493,11 @@ class DemoApp:
         if abs(c["temp_C"] - b["temp_C"]) > TOL_T:
             issues.append(f"temperature {c['temp_C'] - b['temp_C']:+.1f} °C vs the expert's")
         if b["hall"] > 0 and abs(c["hall"] - b["hall"]) > TOL_HALL * b["hall"]:
-            issues.append(f"inlet flow {100 * (c['hall'] / b['hall'] - 1):+.0f}% vs the expert's")
+            issues.append(f"inlet flow {c['hall']:.0f} mL/min vs the expert's {b['hall']:.0f}")
         for k, lab in (("oa_flow", "OA flow"), ("ica_flow", "ICA flow")):
             ref = b[k]
-            if abs(ref) > 5 and abs(c[k] - ref) > max(TOL_FLOW * abs(ref), 5):
-                issues.append(f"{lab} {100 * (c[k] / ref - 1):+.0f}% vs the expert's")
+            if abs(c[k] - ref) > max(TOL_FLOW * abs(ref), 5):
+                issues.append(f"{lab} {c[k]:.0f} mL/min vs the expert's {ref:.0f}")
         return issues
 
     def update_conditions(self):
@@ -552,26 +535,28 @@ class DemoApp:
             return
         left = self.listen["t_mark"] + LISTEN_S - self.latest_t()
         who = "Expert" if self.listen["kind"] == "expert" else "Trainee"
-        if left > 0 and (self.ser is not None or self.replaying):
+        if left > 0 and self.ser is not None:
             self.listen_var.set(f"{who}: inject now · listening, {left:.0f} s left")
             return
-        # 20 s are up (or the stream/replay stopped early: analyse what there is)
+        # 20 s are up (or the stream stopped early: analyse what there is)
         listen, self.listen = self.listen, None
         self.listen_var.set("")
         self.expert_btn.config(state="normal")
         self.trainee_btn.config(state="normal")
         self.analyse(listen)
 
-    def analyse(self, L):
+    def analyse(self, L, d=None):
+        """L: kind, t_mark, ready (checks at the press), cond (conditions at the press).
+        d: the data (default: the live buffer from 5 s before the press to 20 s after)."""
         tm = L["t_mark"]
-        d = self.between(tm - BASE_S, tm + LISTEN_S)
+        d = d or self.between(tm - BASE_S, tm + LISTEN_S)
         t = [x - tm for x in d["t"]]
         pre = [i for i, x in enumerate(t) if x < 0]
         post = [i for i, x in enumerate(t) if x >= 0]
         if len(pre) < RATE_HZ or len(post) < RATE_HZ:
             messagebox.showinfo("Injection", "Not enough data around the button press to analyse.")
             return
-        res = {"kind": L["kind"], "t": t}
+        res = {"kind": L["kind"], "t": t, "source": L.get("source")}
         for k, col in (("oa", "oa_cell"), ("ica", "ica_cell")):
             raw = d[col]
             i0 = statistics.median([raw[i] for i in pre])
@@ -646,6 +631,8 @@ class DemoApp:
         who = "expert" if res["kind"] == "expert" else "trainee"
         frame = ttk.Frame(self.tabs, padding=6)
         self.tabs.add(frame, text=f"  {self.n_inj} · {who}  ")
+        if res.get("source"):
+            tk.Label(frame, text=f"From {res['source']}", font=("Segoe UI", 10), fg=MUTED, anchor="w").pack(fill="x")
         head = ttk.Frame(frame)
         head.pack(fill="x")
         tk.Label(head, text=position, font=("Segoe UI", 18, "bold"), fg=pcol, anchor="w").pack(fill="x")
