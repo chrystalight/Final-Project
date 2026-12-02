@@ -61,6 +61,8 @@ figcaption{color:var(--mute);font-size:14px;margin-top:.5em;max-width:72ch}
 .figs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin-top:20px}
 @media(max-width:860px){.figs{grid-template-columns:1fr}}
 .wide{grid-column:1/-1}
+.lead2{font-size:18px;max-width:75ch;margin:0 0 .4em}
+#noise h3{margin-top:1.8em}
 .chain{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:0;margin:18px 0 6px;counter-reset:c}
 @media(max-width:1000px){.chain{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}}
 @media(max-width:600px){.chain{grid-template-columns:1fr}}
@@ -218,8 +220,8 @@ figcaption{color:var(--mute);font-size:14px;margin-top:.5em;max-width:72ch}
       <div class="scroll"><table>
         <thead><tr><th>Signal</th><th>Live (causal)</th><th>Offline (zero-phase)</th></tr></thead>
         <tbody>
-          <tr><td>Optical V</td><td>Median 5 → simplified Kalman, R from baseline σ² (≈ 5 mV)²</td><td>Median 0.1 s → median 2 s (bubbles) → centred mean 0.5 s (built; see below)</td></tr>
-          <tr><td>Pressure V</td><td>Median 5 → mean over whole pump cycles (1 s ≈ 12 cycles) → flow Kalman</td><td>Centred 1 s mean</td></tr>
+          <tr><td>Optical V</td><td>0.1 s median → 0.5 s mean, centred; the newest 0.3 s is provisional (as built; see the noise section)</td><td>Median 0.1 s → median 2 s (bubbles) → centred mean 0.5 s (built; see below)</td></tr>
+          <tr><td>Pressure V</td><td>1 s mean over whole pump cycles (as built)</td><td>Centred 1 s mean</td></tr>
           <tr><td>Hall</td><td>Pulses in a sliding 1 s window</td><td>Same, centred</td></tr>
           <tr><td>Temperature</td><td>EMA, τ ≈ 10 s</td><td>Mean over the run</td></tr>
           <tr><td>d/dt</td><td>0.5 s mean, then slope over ±0.25 s</td><td>Same, centred</td></tr>
@@ -346,6 +348,185 @@ check: f_OA + f_ICA ≈ 1  if the other outlets branch off
       <figure class="wide"><a class="shot" href="fig/median_vs_bubble.png"><img src="fig/median_vs_bubble.png" alt="Two traces filtered both ways: on the bubbly OA trace the plain median and the one-sided filter overlap; on the saturated ICA pulse the one-sided filter keeps a noise spike above the plateau and the median does not"></a>
         <figcaption>Step 2 choice: a plain 2 s median against a one-sided filter that replaces only bright outliers. Same result on a bubbly trace (left); on a nearly black cell the one-sided filter keeps dark noise spikes (right). Classification is identical either way, so the plain median is used.</figcaption></figure>
     </div>
+  </div>
+</section>
+
+<section class="band sec" id="noise">
+  <div class="wrap">
+    <h2>Digital filtering and noise analysis</h2>
+    <p class="lead2">We recorded 60 s of steady flow with no dye, so everything in it is noise. After filtering, the OA cell's noise is Gaussian at 0.0004 A, 44× below the smallest real OA pulse. The pressure ripple is pump pulsation, and a 1 s mean removes it (−25 dB or more). The ICA cell's noise is bubbles jumping it between two levels, which no filter can fix. Each filter was chosen for the kind of noise it removes, and its window was set from the measurements below.</p>
+
+    <h3>1 · The test: a steady-state recording</h3>
+    <div class="two">
+      <div>
+        <ul>
+          <li><b>What:</b> pump on, no dye, every input logged for 60 s (1 Dec 18:24). That's 2214 samples per channel at 37.0 Hz, with 0.4 ms timing jitter.</li>
+          <li><b>Why no dye:</b> any variation is then noise, drift or real flow ripple, never signal. This is the reference every threshold is judged against.</li>
+          <li><b>Before each statistic:</b> a straight line is fitted and removed (detrending), so slow drift is reported on its own and doesn't count as noise.</li>
+          <li><b>Every analysis is a script:</b> <code>results/steady_state_noise.py</code>, <code>filter_cutoffs.py</code> and <code>filter_tradeoffs.py</code>, which run the same filter functions the GUI does.</li>
+        </ul>
+      </div>
+      <div>
+        <ul>
+          <li><b>Time domain:</b> mean, SD and drift, before and after filtering.</li>
+          <li><b>Distribution:</b> histogram with a matched Gaussian, plus skewness and kurtosis.</li>
+          <li><b>Frequency domain:</b> power spectral density (Welch: 8 s Hann windows, 50% overlap).</li>
+          <li><b>Averaging time:</b> Allan deviation, which shows where averaging stops helping.</li>
+          <li><b>Resolution:</b> ADC step size (LSB), quantization noise, effective number of bits.</li>
+          <li><b>Filters:</b> −3 dB cutoff, step response, lag and peak loss.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="scroll"><table class="score">
+      <thead><tr><th>Signal</th><th>Raw SD</th><th>Filtered SD</th><th>Reduction</th><th>Drift</th><th>What the noise is</th></tr></thead>
+      <tbody>
+        <tr><td class="oa"><b>OA cell</b> (A1)</td><td class="n">0.0007 A</td><td class="n"><b>0.0004 A</b></td><td class="n">1.7×</td><td class="n">−0.003 A/min</td><td>Gaussian noise plus brief bubble spikes</td></tr>
+        <tr><td class="ica"><b>ICA cell</b> (A0)</td><td class="n">0.0063 A</td><td class="n"><b>0.0058 A</b></td><td class="n">1.1×</td><td class="n">−0.033 A/min</td><td>Bubbles holding the cell in a second state for 1–2 s, plus drift</td></tr>
+        <tr><td class="oa"><b>OA pressure</b> (A2)</td><td class="n">40 mL/min</td><td class="n"><b>1.7 mL/min</b></td><td class="n">23×</td><td class="n">+0.6 mL/min per min</td><td>Pump pulsation (real flow ripple)</td></tr>
+        <tr><td class="ica"><b>ICA pressure</b> (A3)</td><td class="n">53 mL/min</td><td class="n"><b>1.8 mL/min</b></td><td class="n">30×</td><td class="n">−3.8 mL/min per min</td><td>Pump pulsation</td></tr>
+        <tr><td><b>Inlet Hall</b></td><td class="n">11 mL/min</td><td class="n"><b>1.7 mL/min</b></td><td class="n">6.4×</td><td class="n">≈ +4 mL/min per min</td><td>Pulse counting (±1 pulse), two small flow bumps</td></tr>
+      </tbody>
+    </table></div>
+    <p class="cap">Filtered means the chain each signal gets in the analysis. Optical cells: 0.1 s median, 2 s median, 0.5 s mean, in absorbance. Pressure: 1 s mean, converted at 479 mL/min per V (the same sensor model on both branches). Hall: 1 s count window at 46 pulses/mL.</p>
+    <div class="figs">
+      <figure class="wide"><a class="shot" href="fig/steady_state_noise.png"><img src="fig/steady_state_noise.png" alt="Five stacked traces over 60 s, raw and filtered: OA cell flat with bubble spikes, ICA cell drifting with square bubble steps, both pressure sensors with plus or minus 50 mL/min ripple reduced to a flat line, Hall with counting noise. Right: flow spectra peaking at 5 to 8 Hz and 15 Hz, and Allan deviation curves for both cells."></a>
+        <figcaption>The 60 s steady-state trial. Left: each signal raw (light) and filtered (dark). Right: spectra of the three flow signals, and the Allan deviation of the two optical cells.</figcaption></figure>
+    </div>
+
+    <h3>2 · Histograms: is the noise Gaussian?</h3>
+    <div class="two">
+      <div>
+        <p>Detection uses a 3σ threshold, which is only meaningful if the noise is close to Gaussian. A Gaussian has skewness 0 and excess kurtosis 0; a high kurtosis means heavy tails, from outliers.</p>
+        <ul>
+          <li><b>OA cell:</b>
+            <ul>
+              <li>Raw: a narrow bell plus a long tail of bubble spikes, with skewness −5.7 and excess kurtosis <b>+69</b>.</li>
+              <li>Filtered: kurtosis +2.3 and the tail is gone.</li>
+              <li>So the medians remove exactly the outliers and leave near-Gaussian noise.</li>
+            </ul>
+          </li>
+          <li><b>ICA cell:</b> it has a second hump about 0.017 A below the main one, both raw and filtered. That's the bubble steps: the cell flips between two states, not random scatter, so filtering barely moves it.</li>
+        </ul>
+      </div>
+      <div>
+        <ul>
+          <li><b>Pressure, raw:</b> flat and two-humped (excess kurtosis −1.2). That's the shape of a sampled periodic wave, which spends most of its time near its peaks. The raw "noise" is the pump's pulsation, a real flow ripple.</li>
+          <li><b>Pressure, after the 1 s mean:</b> both sensors are almost perfect Gaussians (skewness 0.0 and 0.1, excess kurtosis −0.2 and −0.3), with an SD of 1.7–1.8 mL/min. What's left is plain random noise.</li>
+          <li><b>Hall, raw:</b> two narrow spikes about 24 mL/min apart. Each 54 ms rate window catches a whole number of pulses, so this is counting quantization. After the 1 s window it's a Gaussian with a small tail from the two flow bumps.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="figs">
+      <figure class="wide"><a class="shot" href="fig/steady_state_noise_hist.png"><img src="fig/steady_state_noise_hist.png" alt="Ten histograms, raw on top and filtered below, for the OA cell, ICA cell, OA pressure, ICA pressure and Hall, each with a Gaussian of the same SD overlaid. The filtered pressure histograms match the Gaussian closely; the ICA cell keeps a second hump."></a>
+        <figcaption>Noise distributions, detrended, raw (top) and filtered (bottom), each with a Gaussian of the same SD. Values beyond the plotted range are collected in the edge bars.</figcaption></figure>
+    </div>
+
+    <h3>3 · Fourier transform: where the noise lives in frequency</h3>
+    <div class="two">
+      <div>
+        <ul>
+          <li><b>Pump pulsation, 5–8 Hz:</b> both pressure sensors show a broad band here about 30 dB above the floor. It's the peristaltic pump's beat, seen on both branches at once.</li>
+          <li><b>A second line near 15 Hz,</b> strongest on the ICA sensor (15.3 Hz). It could be a harmonic of the pump, or an alias. Each channel is sampled at 37 Hz, so anything above 18.5 Hz folds back below it: a component at 21.7 Hz would appear at 37 − 21.7 = 15.3 Hz.</li>
+          <li><b>Nothing removes frequencies above 18.5 Hz before sampling.</b> The ADS1115 converts each channel for 4 ms (at 250 samples/s) and then moves on to the next, so its own digital filter only removes content well above 100 Hz. Telling a harmonic from an alias needs a faster recording of one channel.</li>
+        </ul>
+      </div>
+      <div>
+        <ul>
+          <li><b>The Hall spectrum is flat</b> by comparison. Pulse counting spreads its error across all frequencies, which is what white noise looks like.</li>
+          <li><b>The dye signal sits below about 0.3 Hz,</b> because pulses take 5–20 s. That's a factor of 20 below the pump band, so a low-pass filter can separate them cleanly. The ICA bubble wobble, by contrast, sits at 0.3–1.3 Hz: it overlaps the dye's own band, which is why no frequency filter can remove it.</li>
+          <li><b>The design rule this gives:</b> pass below 0.3 Hz, block 5 Hz and up. Section 5 shows the filters do exactly that.</li>
+        </ul>
+      </div>
+    </div>
+
+    <h3>4 · Allan deviation and resolution: how much averaging helps</h3>
+    <div class="two">
+      <div>
+        <ul>
+          <li><b>The Allan deviation</b> is the typical change between two consecutive averages of length τ. For white noise it falls as τ<sup>−1/2</sup>; once drift takes over, it turns back up. The minimum is the best averaging time.</li>
+          <li><b>OA cell:</b> it follows the white-noise line up to about 0.7 s and bottoms out at 1.4 × 10<sup>−4</sup> A near 1 s. Our 0.5 s smoothing and 1.5 s detection windows sit at that minimum: the windows come from the data.</li>
+          <li><b>ICA cell:</b> it <i>rises</i> with τ from the start. Bubbles and drift dominate, so averaging makes it worse, not better. The cure is getting the bubble out, not more filtering.</li>
+          <li><b>Why the SD reductions aren't √N:</b> an N-sample mean cuts white noise by √N (4.4× for the 19-sample mean), but the OA cell only drops 1.7× over 60 s because drift isn't white. The pressure drops <i>more</i> than √37 = 6.1× (23–30×) because pulsation is periodic. A 1 s boxcar has nulls at every whole hertz, and its sidelobes over 5–8 Hz are 25 dB down or more.</li>
+        </ul>
+      </div>
+      <div>
+        <div class="scroll"><table>
+          <thead><tr><th>ADS1115 input</th><th>LSB</th><th>Quantization noise (LSB/√12)</th><th>Measured noise</th><th>Effective bits</th></tr></thead>
+          <tbody>
+            <tr><td>Optical cells, ±4.096 V</td><td class="n">0.125 mV</td><td class="n">0.036 mV</td><td class="n">2.0 mV raw (16 LSB)</td><td class="n">10.2</td></tr>
+            <tr><td>Pressure, ±6.144 V</td><td class="n">0.188 mV</td><td class="n">0.054 mV</td><td class="n">3.6 mV after the 1 s mean</td><td class="n">9.9</td></tr>
+          </tbody>
+        </table></div>
+        <ul>
+          <li><b>The ADC isn't the limit.</b> The measured noise is 16× the step size and about 55× the quantization noise, so a finer ADC would change nothing. The noise comes from the optics (light, bubbles) and the flow itself.</li>
+          <li><b>Detection limit (3σ of the 1.5 s mean):</b> 0.0013 A for the OA cell and 0.016 A for the ICA cell in this trial. The smallest OA pulse from dye aimed at the OA or both was 0.057 A.</li>
+          <li><b>Across all 22 injections</b> (5 s baseline before each one): the OA cell's detection noise has a median of 0.00012 A at normal gain. Its signal-to-noise ratio (peak ÷ noise) for dye aimed at the OA or both has a median of 560 (55 dB), and the worst trial is still 10. The ICA cell's median is 0.0014 A at normal gain and 0.0017 A at low gain: about 12× the OA cell.</li>
+        </ul>
+      </div>
+    </div>
+
+    <h3>5 · The filters, and why each one</h3>
+    <p>There's one rule behind the order: <b>remove outliers first, with a median, then average what's left.</b> A mean is the best estimator for Gaussian noise but is dragged by outliers; a median ignores outliers and keeps step edges sharp. The histograms show the raw optical noise has outliers (kurtosis +69), so the medians go first. Once they've run, the noise is near-Gaussian and a mean is the right tool.</p>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Filter</th><th>Window at 37 Hz</th><th>−3 dB cutoff</th><th>Removes</th><th>Why this one, why this size</th></tr></thead>
+      <tbody>
+        <tr><td data-l="Filter"><b>0.1 s running median</b></td><td data-l="Window" class="n">5 samples</td><td data-l="Cutoff" class="n">4.45 Hz</td><td data-l="Removes">Single-sample spikes, garbled serial values</td><td data-l="Why">Smallest median that can outvote a 2-sample spike. It barely smooths: it's an outlier remover.</td></tr>
+        <tr><td data-l="Filter"><b>2 s running median</b></td><td data-l="Window" class="n">75 samples</td><td data-l="Cutoff" class="n">0.29 Hz</td><td data-l="Removes">Bubbles (brighter for under 1 s)</td><td data-l="Why">A median removes features shorter than half its window, so 2 s takes out anything under 1 s. Dye pulses last 5–20 s and pass, with their edges kept sharp. A 2 s mean would smear each bubble into the pulse instead.</td></tr>
+        <tr><td data-l="Filter"><b>0.5 s centred mean</b></td><td data-l="Window" class="n">19 samples</td><td data-l="Cutoff" class="n">0.86 Hz</td><td data-l="Removes">Remaining Gaussian noise</td><td data-l="Why">The noise is now Gaussian, and a mean is optimal for it. 0.5 s sits on the white-noise part of the Allan curve, so it helps without averaging drift in.</td></tr>
+        <tr><td data-l="Filter"><b>1.5 s mean, detection only</b></td><td data-l="Window" class="n">57 samples</td><td data-l="Cutoff" class="n">0.29 Hz</td><td data-l="Removes">Noise in the yes/no decision</td><td data-l="Why">Near the Allan minimum, about 1 s. The detector only needs "is something there", not the shape, so it can average harder. It isn't used for the dye amount.</td></tr>
+        <tr><td data-l="Filter"><b>1 s centred mean, pressure</b></td><td data-l="Window" class="n">37 samples</td><td data-l="Cutoff" class="n">0.44 Hz</td><td data-l="Removes">Pump pulsation, 5–8 Hz</td><td data-l="Why">One second spans several whole pump cycles. A boxcar has nulls at multiples of 1/window = 1 Hz and ≥ 25 dB loss over 5–8 Hz, so the pulsation averages out.</td></tr>
+        <tr><td data-l="Filter"><b>Hall: 1 s count window</b></td><td data-l="Window" class="n">1 s</td><td data-l="Cutoff" class="n">0.44 Hz</td><td data-l="Removes">±1-pulse counting error</td><td data-l="Why">Counting for 1 s is the same as a 1 s mean of the rate: ±1 pulse in about 105.</td></tr>
+        <tr><td data-l="Filter"><b>Optical chain</b> (first three)</td><td data-l="Window" class="n">—</td><td data-l="Cutoff" class="n"><b>0.28 Hz</b></td><td data-l="Removes">≥ 40 dB over 5–8 Hz</td><td data-l="Why">Passes 98% at 0.1 Hz, the dye band.</td></tr>
+      </tbody>
+    </table></div>
+    <p class="cap">Running means: exact boxcar response |sin(πfN/f<sub>s</sub>) / (N sin(πf/f<sub>s</sub>))|, cutoff ≈ 0.443 f<sub>s</sub>/N. Medians are nonlinear, but scaling the input scales the output, so a sine's gain depends only on its frequency. Their curves were measured with a sine sweep through the actual code.</p>
+    <div class="figs">
+      <figure class="wide"><a class="shot" href="fig/filter_cutoffs.png"><img src="fig/filter_cutoffs.png" alt="Gain in dB against frequency on a log axis for each filter and the two chains. The chains fall below minus 3 dB near 0.2 to 0.3 Hz, past the shaded dye band, and are 40 dB or more down across the shaded pump band at 5 to 8 Hz."></a>
+        <figcaption>Frequency response of each filter at 37 Hz sampling. The dye band (below 0.3 Hz) passes; the pump band (5–8 Hz) is 40 dB down or more after the optical chain.</figcaption></figure>
+    </div>
+
+    <h3>6 · Live or offline? What the filters cost</h3>
+    <div class="two">
+      <div>
+        <ul>
+          <li><b>Live (during recording):</b>
+            <ul>
+              <li>The GUI plots each optical cell through the 0.1 s median and 0.5 s mean, and the flow through the 1 s mean.</li>
+              <li>These windows are centred, so they need samples from the near future. The newest ~0.3 s on screen is provisional and is redrawn as samples arrive.</li>
+              <li>A step shows on screen about 0.14 s late (its 50% point).</li>
+            </ul>
+          </li>
+          <li><b>Not live:</b> the 2 s bubble median and detection. The median needs 1 s of future samples, so live it would add a 1 s lag. That's why bubbles still flicker on the live plot (right-hand figure) and vanish from the final result.</li>
+          <li><b>Offline (when you press stop):</b>
+            <ul>
+              <li><code>analyze()</code> reruns the full chain on the whole trace, and every number comes from that version.</li>
+              <li>It is zero-phase: centred windows shift nothing in time, so the pulse timing is exact.</li>
+              <li>The price is that it isn't causal: in the step response, the output starts rising 0.25 s before the step.</li>
+            </ul>
+          </li>
+        </ul>
+      </div>
+      <div>
+        <ul>
+          <li><b>Step response:</b> the offline chain rises in 0.43 s (10–90%) with no delay. The 1.5 s detection mean takes 1.24 s. Both are far shorter than a dye pulse's rise of a few seconds.</li>
+          <li><b>Peak loss:</b> a synthetic dye pulse (3 s rise) loses 2.9% of its peak. On the 12 real OA pulses (aimed at the OA or both, normal gain), the median loss is 3.7% compared with the 0.1 s median alone. The largest, 27%, is the bubbliest trace, where most of the "loss" is a noise spike being removed.</li>
+          <li><b>The dye amount is unaffected</b> to first order. A moving average preserves area, so the integral ∫c dt changes far less than the peak.</li>
+          <li><b>Why not a Kalman filter or an IIR low-pass?</b> Both are causal, so they'd delay the pulse, and both are linear, so bubbles would leak through. Offline we can afford the zero-phase versions. A Kalman filter is the right tool for the live flow fusion (see above), not for removing bubbles.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="figs">
+      <figure class="wide"><a class="shot" href="fig/filter_tradeoffs.png"><img src="fig/filter_tradeoffs.png" alt="Left: step responses; the offline chain rises symmetrically around the step, the live display a little late, the detection mean more slowly. Middle: a synthetic dye pulse almost unchanged by either filter. Right: a bubbly OA trace where the live display still dips at bubbles and the offline result is a smooth pulse."></a>
+        <figcaption>What the filters cost. Left: unit step, offline (zero-phase, starts before the step), live display (as first drawn, slightly late), and the detection mean. Middle: a seconds-long pulse keeps 97% of its peak. Right: the bubbliest real OA trace (21:13); live, bubbles still dip; offline, they're gone.</figcaption></figure>
+    </div>
+
+    <h3>7 · What filtering can't fix</h3>
+    <ul>
+      <li><b>ICA bubbles:</b> two-state, 1–2 s long and overlapping the dye band. They're detected (the bubbly-baseline flag) and handled by gating and a per-trial threshold, not filtered. The real fix is debubbling the cell.</li>
+      <li><b>Drift:</b> −0.003 A/min on the OA cell and −0.033 A/min on the ICA cell. A 5 s baseline and a straight-line fit through it keep it out of detection. Over a longer recording it would need re-zeroing.</li>
+      <li><b>Possible aliasing:</b> nothing filters the signals before they're sampled. Logging one channel faster (or adding an RC low-pass at about 10 Hz in front of the ADC) would settle whether the 15 Hz line is real.</li>
+      <li><b>Flow calibration, not noise, limits the flow sensors.</b> All three are precise to about 1.7 mL/min over 1 s, against a calibration scatter of 16 mL/min. More filtering can't help; a fresh calibration and a zero every session can.</li>
+    </ul>
   </div>
 </section>
 
