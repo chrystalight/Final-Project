@@ -31,6 +31,7 @@ Requires: pip install pyserial
 
 import csv
 import math
+import re
 import queue
 import statistics
 import threading
@@ -57,7 +58,19 @@ LOG_FIELDS = [
     "calibration_files", "flow_calibration_files", "warnings",
 ]  # sd_ columns are 1σ
 LOG_NAME = "injection_log_v3.csv"  # new columns (catheter_aim), so a new file next to the older logs
-CATHETER_AIMS = ("ICA", "OA", "Both")  # where the catheter tip points: the class label of each injection
+CATHETER_AIMS = ("ICA", "OA", "Both")  # the original trial types (older files use these)
+
+
+def trial_label_part(text):
+    """Trial type typed by the user, made safe for the file name: letters and digits, with any
+    other run of characters turned into one underscore ("slow OA" -> "slow_OA")."""
+    return re.sub(r"[^A-Za-z0-9]+", "_", text.strip()).strip("_")
+
+
+def trial_label_from_name(name):
+    """The trial type in a trace file name (..._aim-<type>_YYYYMMDD-HHMMSS.csv), or ''."""
+    m = re.search(r"_aim-(\w+?)_\d{8}-\d{6}", name)
+    return m[1] if m else ""
 MAX_DURATION_S = 1800   # the firmware's limit (30 min)
 INJECT_DELAY_S = 0.5    # prompt a little after the baseline window ends
 RATE_ONE_HZ = 155.5     # sample rate the firmware achieves on one input, for sizing the live filters
@@ -421,14 +434,14 @@ class InjectionApp:
         ttk.Entry(setup, textvariable=self.ica_flow_var, width=8).grid(row=5, column=4, sticky="w", **pad)
         ttk.Label(setup, text="(blank = from the ICA pressure sensor below)",
                   foreground=NOTE).grid(row=5, column=5, columnspan=4, sticky="w")
-        ttk.Label(setup, text="Catheter aimed at", font=("TkDefaultFont", 10, "bold")).grid(
+        ttk.Label(setup, text="Trial type", font=("TkDefaultFont", 10, "bold")).grid(
             row=7, column=0, sticky="w", **pad)
         self.aim_var = tk.StringVar()
-        ttk.Combobox(setup, textvariable=self.aim_var, values=list(CATHETER_AIMS), width=8,
-                     state="readonly").grid(row=7, column=1, sticky="w", **pad)
-        ttk.Label(setup, text="(set before every recording: it goes in the file name and the log, "
-                              "and is the label the classifier learns from)", foreground=NOTE).grid(
-            row=7, column=2, columnspan=7, sticky="w", **pad)
+        ttk.Entry(setup, textvariable=self.aim_var, width=22).grid(
+            row=7, column=1, columnspan=2, sticky="w", **pad)
+        ttk.Label(setup, text="(free text, set before every recording, e.g. expert, OA, junction, ICA, "
+                              "slow OA, bubble: it goes in the file name and the log)", foreground=NOTE).grid(
+            row=7, column=3, columnspan=6, sticky="w", **pad)
         ttk.Label(setup, text="ICA pressure").grid(row=6, column=0, sticky="w", **pad)
         self.ica_pressure_var = tk.StringVar(value="ADS A3")
         self.ica_pressure_var.trace_add("write", lambda *_: (self.show_zero(), self.source_changed()))
@@ -1057,9 +1070,9 @@ class InjectionApp:
                 "No calibration", f"There's no calibration for {self.channel_var.get()}, so the "
                 "trace can be recorded and saved but not analysed. Record anyway?"):
             return
-        if self.aim_var.get() not in CATHETER_AIMS:
-            messagebox.showerror("Catheter aimed at", "Pick where the catheter is aimed (ICA, OA or "
-                                                      "Both) before recording.")
+        if not trial_label_part(self.aim_var.get()):
+            messagebox.showerror("Trial type", "Type the trial type (e.g. expert, OA, junction, ICA, "
+                                               "slow OA, bubble) before recording.")
             return
         pch = self.pressure_channel()
         if pch is not None and self.flow_cal is None and not inputs["flow"] and not messagebox.askokcancel(
@@ -1069,7 +1082,7 @@ class InjectionApp:
 
         self.recording = {"channel": self.channel_var.get(), "duration": duration,
                           "cal_channel": cal_channel_for(self.channel_var.get(), "A0"),
-                          "baseline": inputs["baseline"], "aim": self.aim_var.get(), "injected_text": self.injected_var.get().strip(),
+                          "baseline": inputs["baseline"], "aim": trial_label_part(self.aim_var.get()), "injected_text": self.injected_var.get().strip(),
                           "folder": Path(self.dir_var.get()), "pressure": pch, "zero_V": self.zero_V,
                           "ica_zero_V": self.ica_zero_V if self.ica_pressure_channel() is not None else None}
         for widget in (self.record_btn, self.connect_btn, self.open_btn, self.reanalyse_btn, self.zero_btn,
@@ -1606,7 +1619,7 @@ class InjectionApp:
             writer.writerow({
                 "analysed_at": datetime.now().isoformat(timespec="seconds"),
                 "trace": trace_path.name,
-                "catheter_aim": next((a for a in CATHETER_AIMS if f"_aim-{a}_" in trace_path.name), ""),
+                "catheter_aim": trial_label_from_name(trace_path.name),
                 "channel": label or self.channel_var.get(),
                 "injected_mL": inputs["injected"] or "",
                 "stock": inputs["stock"],
