@@ -139,12 +139,30 @@ class Calibration:
         i = self._segment(a)
         return self.xs[i] + (a - self.As[i]) / self.slope_at(a), False
 
+    def excess(self, a, a_background=0.0):
+        """Dye fraction added on top of the background, for absorbance a measured against a
+        dyed baseline whose own absorbance against clear water is a_background.
+        The curve is not linear, so fraction(a) alone is only right on a clear baseline:
+        convert a_background + a against clear water, then take off the background's fraction."""
+        if a_background <= 0:
+            return self.fraction(a)[0]
+        return self.fraction(a_background + a)[0] - self.fraction(a_background)[0]
+
     def describe(self):
         text = (f"{self.n_trials} dye trials at {len(self.points)} levels, up to fraction "
                 f"{self.max_fraction:.3f} (A = {self.max_A:.3f})")
         if self.sigma_A is not None:
             text += f", scatter σA = {self.sigma_A:.4f}"
         return text
+
+
+def background_absorbance(i0_clear_V, i0_V):
+    """Absorbance of a trial's baseline against the clear-water reference baseline of the same
+    run (the first trial after fresh water, with the cells untouched since). Dye only darkens a
+    cell, so a baseline brighter than the reference counts as clear (0)."""
+    if not i0_clear_V or not i0_V or i0_V <= 0:
+        return 0.0
+    return max(0.0, math.log10(i0_clear_V / i0_V))
 
 
 def find_summaries(root=HERE):
