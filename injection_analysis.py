@@ -45,7 +45,7 @@ FLOW_CAL_TEMP_C = 22.631  # water temperature during the 30 Nov flow calibration
 # Filter settings, shared with the live display in injection_gui.py.
 MEDIAN_S = 0.1   # running median: removes spikes (bubbles) shorter than about half of this
 BUBBLE_S = 2.0   # running median that removes bubbles (spikes up to ~1 s long)
-BUBBLE_FRAC = 0.10  # bubble count for the diagnosis: samples >10% brighter than that median
+BUBBLE_FRAC = 0.10  # bubble count for the diagnosis: samples >10% off that median (brighter or darker)
 # Which bubble filter analyze() uses (switchable in the injection GUI, for sanity checks):
 #   "median": a plain 2 s running median (since 23:18 on 1 Dec, the current default)
 #   "bridge": cut out samples >3% brighter than the 2 s median and bridge them with a line
@@ -265,9 +265,10 @@ def robust_sigma(values):
     return 1.4826 * statistics.median(abs(v - m) for v in values)
 
 
-def remove_bubbles(volts, rate, window_s=BUBBLE_S, frac=BUBBLE_FRAC, k=5.0, pad_s=0.2):
-    """A bubble in the cell makes it briefly brighter (a downward spike in absorbance).
-    Samples brighter than the running median by more than frac of it and k robust sigma,
+def remove_bubbles(volts, rate, window_s=BUBBLE_S, frac=BUBBLE_FRAC, k=5.0, pad_s=0.2, both=False):
+    """A bubble in the cell makes it briefly brighter or darker than the running median.
+    Samples brighter (with both=True, brighter or darker) than the running median by more
+    than frac of it and k robust sigma,
     plus pad_s either side, are replaced by a straight line across the gap. The running
     median follows a dye pulse (it is slow and monotonic on each side), so dye is kept.
     Returns the cleaned voltages and the fraction of samples replaced."""
@@ -276,7 +277,7 @@ def remove_bubbles(volts, rate, window_s=BUBBLE_S, frac=BUBBLE_FRAC, k=5.0, pad_
     resid = [v - tr for v, tr in zip(volts, trend)]
     s = max(robust_sigma(resid), 1e-6)
     level = statistics.median(volts)  # so a dark stretch (dye at its peak) doesn't shrink the floor to 0
-    bad = [r > max(k * s, frac * max(tr, level)) for r, tr in zip(resid, trend)]
+    bad = [(abs(r) if both else r) > max(k * s, frac * max(tr, level)) for r, tr in zip(resid, trend)]
     pad = round(pad_s * rate)
     mask = [False] * n
     for i, b in enumerate(bad):
@@ -345,7 +346,7 @@ def analyze(times, volts, cal, injected_mL=None, flow_mL_min=None, flow_rel_unc=
     if BUBBLE_MODE == "bridge":
         filtered, bubble_frac = remove_bubbles(filtered, rate, frac=0.03)
     else:
-        _, bubble_frac = remove_bubbles(filtered, rate)
+        _, bubble_frac = remove_bubbles(filtered, rate, both=True)  # count only: spikes either way
         if BUBBLE_MODE == "median":
             filtered = median_filter(filtered, 2 * round(BUBBLE_S * rate / 2) + 1)
     smooth = moving_average(filtered, max(1, round(smooth_s * rate)))
