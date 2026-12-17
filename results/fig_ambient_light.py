@@ -1,5 +1,5 @@
 """Ambient-light sensitivity test (16 Dec, 13:35): pump off, fluid in the loop, no dye. The light at
-the housings was changed in steps (3.7 lux from 0 s, 305 lux from 30 s, 17 lux from 60 s, 21 lux from
+the housings was changed in steps (3.7 lux from 0 s, 305 lux from 30 s, 17 lux from 60 s, about 8 lux from
 80 s; measured with a phone light meter at the housing). Only 0-95 s is part of the test.
 Absorbance of each cell after the report's filter chain, relative to the 3.7 lux stretch;
 plotted as the mean (+/- 1 SD) over each light level against lux, first 2 s after each change skipped.
@@ -21,7 +21,7 @@ import matlab_style as ms  # noqa: E402
 
 ms.use()
 F = HERE.parent / "injection_data" / "A1_inject_4mLdye_aim-Both_20261216-133538.csv"
-STEPS = [(0, 3.7), (30, 305), (60, 17), (80, 21)]
+STEPS = [(0, 3.7), (30, 305), (60, 17), (80, 8)]   # last level: notes said 21 lux, corrected to about 8
 END = 95                       # the rest of the recording is not part of the test
 
 rows = list(csv.DictReader(open(F, newline="")))
