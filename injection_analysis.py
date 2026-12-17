@@ -42,6 +42,7 @@ FLOW_CAL_DIR = HERE / "flow_calibration" / "flow_data"
 FLOW_SUMMARY_STEM = "flow_calibration_summary"
 ICA_FLOW_SUMMARY_STEM = "ica_flow_calibration_summary"  # 16 Dec timed collection on the ICA branch
 FLOW_CAL_TEMP_C = 22.631  # water temperature during the 30 Nov flow calibration (external thermometer)
+ICA_FLOW_CAL_TEMP_C = 24.1  # tank temperature during the 16 Dec ICA flow calibration
 
 # Filter settings, shared with the live display in injection_gui.py.
 MEDIAN_S = 0.1   # running median: removes spikes (bubbles) shorter than about half of this
