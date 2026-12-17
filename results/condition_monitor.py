@@ -1,6 +1,6 @@
 """Condition monitoring: does the system notice when trial conditions drift from the reference
-(the conditions an expert set the standard under)? Four signals on one time axis:
-  tank temperature, inlet Hall flow, and OA / ICA flow from the pressure sensors.
+(the conditions an expert set the standard under)? Three signals on one time axis:
+  tank temperature and OA / ICA flow from the pressure sensors (the Hall sensor is not used).
 The pressure flows are temperature-corrected: dP = R*mu(T)*Q, so
   Q = slope*(V - V0) * mu(T_cal)/mu(T),  T_cal = 22.6 C (flow calibration water temperature).
 Pressure filtering: 1 s means (removes pump ripple), then a running median and running mean whose
@@ -92,10 +92,9 @@ def figure(names, ref, out, win, t_end=None):
     x = t / 60 if minutes else t
     refm = (t >= ref[0]) & (t <= ref[1])
     panels = (("T", "tank temp (°C)", "#c0662b", "abs", TOL_T),
-              ("hall", "inlet flow,\nHall (mL/min)", "#2a7f62", "frac", TOL_HALL),
               ("oa", "OA flow,\npressure (mL/min)", "#1f8a9a", "frac", TOL_P),
               ("ica", "ICA flow,\npressure (mL/min)", "#7a3db8", "frac", TOL_P))
-    fig, axs = plt.subplots(4, 1, figsize=(10, 8), sharex=True)
+    fig, axs = plt.subplots(3, 1, figsize=(10, 6.5), sharex=True)
     firsts, flags = [], []
     print(f"\n{out}: start {t0:%H:%M:%S}, reference {ref[0]:.0f}-{ref[1]:.0f} s")
     for ax, (k, lab, c, kind, tol) in zip(axs, panels):

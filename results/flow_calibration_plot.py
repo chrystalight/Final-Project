@@ -1,6 +1,6 @@
-"""Flow calibration figure: collected flow against OA pressure-sensor voltage (30 Nov timed
-volume collection), with the fitted line the analysis uses and the Hagen-Poiseuille prediction
-for the designed and as-printed bore. Writes results/flow_calibration.png.
+"""Flow calibration figure: collected flow against pressure-sensor voltage for (a) the OA branch
+(30 Nov) and (b) the ICA branch (16 Dec), each from timed volume collection, with the fitted
+line Q = slope x (V - V0). Writes results/flow_calibration.png.
     python results/flow_calibration_plot.py"""
 import csv
 import math
@@ -14,41 +14,50 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE))
 import injection_analysis as ia  # noqa: E402
+import matlab_style as ms  # noqa: E402
 
-paths = ia.default_flow_calibration_paths()
-fc = ia.load_flow_calibration(paths)
-V, Q = [], []
-for p in paths:
-    for r in csv.DictReader(open(p, newline="")):
-        try:
-            v, q = float(r["oa_mean_V"]), float(r["flow_mL_min"])
-        except (TypeError, ValueError):
-            continue
-        V.append(v); Q.append(q)
-V, Q = np.array(V), np.array(Q)
-
+ms.use()
 MU, L = 1.0e-3, 0.025          # water, Pa s; tap spacing, m
-def pa_per_mlmin(D):
-    return 128 * MU * L / (math.pi * D ** 4) * 1e-6 / 60
 SENS = 1000.0                   # MPXV7002DP: about 1 V per kPa, i.e. 1 mV per Pa
 
-fig, ax = plt.subplots(figsize=(7.2, 4.8))
-ax.plot(V, Q, "o", color="#0b1f4b", ms=8, mfc="white", mew=2, zorder=3, label=f"timed collections (n = {len(V)})")
-vv = np.linspace(fc.v0, max(V.max(), fc.v0) + 0.05, 50)
-ax.plot(vv, fc.flow(vv), color="#0b1f4b", lw=2,
-        label=f"fit: Q = {fc.slope:.0f}·(V − {fc.v0:.3f}), R² = {fc.r2:.3f}")
-for D, ls, lab in ((1.66e-3, "--", "Hagen–Poiseuille, as-printed bore 1.66 mm"),):
-    k = 1 / (pa_per_mlmin(D) / SENS)   # mL/min per V
-    ax.plot(vv, k * (vv - fc.v0), ls, color="#c0662b", lw=1.6, label=lab)
-ax.set_xlabel("OA pressure sensor (V)")
-ax.set_ylabel("collected flow (mL/min)")
-ax.set_ylim(0, max(Q.max() * 1.15, 50))
-ax.set_xlim(fc.v0 - 0.02, vv[-1])
-ax.legend(fontsize=8.5, frameon=False, loc="upper left")
-ax.spines[["top", "right"]].set_visible(False)
-ax.set_title("Flow calibration: timed volume collection, 30 Nov", loc="left", fontsize=12, fontweight="bold")
+
+def pa_per_mlmin(D):
+    return 128 * MU * L / (math.pi * D ** 4) * 1e-6 / 60
+
+
+def points(paths):
+    V, Q = [], []
+    for p in paths:
+        for r in csv.DictReader(open(p, newline="")):
+            try:
+                v, q = float(r["oa_mean_V"]), float(r["flow_mL_min"])
+            except (TypeError, ValueError):
+                continue
+            V.append(v); Q.append(q)
+    return np.array(V), np.array(Q)
+
+
+PANELS = (("(a) OA branch", ia.default_flow_calibration_paths(), ms.BLUE, True),
+          ("(b) ICA branch", ia.default_ica_flow_calibration_paths(), ms.ORANGE, False))
+fig, axs = plt.subplots(1, 2, figsize=(10, 4.0), sharey=True)
+for ax, (name, paths, col, hp) in zip(axs, PANELS):
+    fc = ia.load_flow_calibration(paths)
+    V, Q = points(paths)
+    vv = np.linspace(fc.v0, 3.12, 50)
+    ax.plot(vv, fc.flow(vv), "-", color=col, lw=1.5,
+            label=f"Fit: Q = {fc.slope:.0f}(V − {fc.v0:.3f})")
+    ax.plot(V, Q, "o", color="black", mfc="white", ms=5.5, mew=1.2, label=f"Timed collection (n = {len(V)})")
+    ax.text(0.97, 0.06, f"R² = {fc.r2:.3f}\nRSE = {fc.s:.1f} mL/min", transform=ax.transAxes,
+            ha="right", va="bottom", fontsize=9, bbox=dict(fc="white", ec="0.6", lw=0.5))
+    ax.set_title(name, loc="left")
+    ax.set_xlabel("Pressure sensor output (V)")
+    ax.set_xlim(2.44, 3.12)
+    ax.legend(loc="upper left", fontsize=8.5)
+    print(name, fc.describe())
+axs[0].set_ylabel("Collected flow (mL/min)")
+axs[0].set_ylim(0, 300)
 fig.tight_layout()
-fig.savefig(HERE / "flow_calibration.png", dpi=160)
-print(fc.describe())
+fig.savefig(HERE / "flow_calibration.png", dpi=200)
 print("wrote results/flow_calibration.png")
