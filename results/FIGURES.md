@@ -35,7 +35,8 @@ caption if they don't line up.
 | Fig. 20 Decision rules | not from code (drawn by hand) | - |
 | Fig. 21 Confusion matrices | `fig_confusion.png` | `fig_confusion.py` |
 | Fig. 22 Bubble detection on the test session (5% limit) | `fig_bubble_validation.png` | `fig_bubble_validation.py` |
-| Fig. 23 Sensitivity of the optical cells | `fig_sensitivity.png` | `fig_sensitivity.py` |
+| Fig. 23 Sensitivity of the optical cells (being replaced by the room-light test) | `fig_sensitivity.png` | `fig_sensitivity.py` |
+| Room-light test: absorbance change vs lux (scatter) | `fig_ambient_light.png` | `fig_ambient_light.py` |
 | Sensor fusion map (currently not in the report) | `fusion_map.png` | `fusion_map.py` |
 
 `report_figures.py` makes six figures in one run (the `save(fig, "...png")` calls mark each one);
