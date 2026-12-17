@@ -34,7 +34,8 @@ caption if they don't line up.
 | Fig. 19 Choosing the OA threshold (sweep) | `fig_threshold_fit_sweep.png` | `fig_threshold_fit_sweep.py` |
 | Not in report: training and test injections on the two features, with the cuts | `fig_threshold_validation.png` | `fig_threshold_validation.py` (also prints the threshold numbers and Table 3) |
 | Fig. 20 Decision rules | not from code (drawn by hand) | - |
-| Fig. 21 Confusion matrices | `fig_confusion.png` | `fig_confusion.py` |
+| Fig. 23 Confusion matrix for the test session (7 / 6 / 4, as in Table 1) | `fig_confusion_test.png` | `fig_confusion_test.py` |
+| Older two-panel confusion matrices (training + test) | `fig_confusion.png` | `fig_confusion.py` |
 | Fig. 22 Bubble detection on the test session (5% limit) | `fig_bubble_validation.png` | `fig_bubble_validation.py` |
 | Fig. 23 Sensitivity of the optical cells (being replaced by the room-light test) | `fig_sensitivity.png` | `fig_sensitivity.py` |
 | Room-light test: absorbance change vs lux (scatter) | `fig_ambient_light.png` | `fig_ambient_light.py` |
