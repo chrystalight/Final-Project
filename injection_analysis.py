@@ -40,6 +40,7 @@ DEFAULT_CAL_DIR = HERE / "calibration_data" / "dilution_series_20261130-133439"
 # The OA pressure sensor against timed volume collection, 30 Nov 2026.
 FLOW_CAL_DIR = HERE / "flow_calibration" / "flow_data"
 FLOW_SUMMARY_STEM = "flow_calibration_summary"
+ICA_FLOW_SUMMARY_STEM = "ica_flow_calibration_summary"  # 16 Dec timed collection on the ICA branch
 FLOW_CAL_TEMP_C = 22.631  # water temperature during the 30 Nov flow calibration (external thermometer)
 
 # Filter settings, shared with the live display in injection_gui.py.
@@ -237,6 +238,12 @@ class FlowCalibration:
 def default_flow_calibration_paths():
     """Every flow calibration summary in FLOW_CAL_DIR."""
     return sorted(FLOW_CAL_DIR.glob(f"{FLOW_SUMMARY_STEM}*.csv"))
+
+
+def default_ica_flow_calibration_paths():
+    """Every ICA flow calibration summary in FLOW_CAL_DIR (same format; the pressure column is
+    still named oa_mean_V because the logger records one sensor at a time)."""
+    return sorted(FLOW_CAL_DIR.glob(f"{ICA_FLOW_SUMMARY_STEM}*.csv"))
 
 
 def load_flow_calibration(paths):
