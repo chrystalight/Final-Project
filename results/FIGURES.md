@@ -15,7 +15,7 @@ caption if they don't line up.
 | Fig. 3 Hardware block diagram | `hardware_schematic.png` | `hardware_schematic.py` |
 | Fig. "G" Workflow to calculate dye concentration | not from code (drawn by hand) | - |
 | Fig. 4 / 5 Photodiode protoboard / setup | photos | - |
-| Fig. 6 Flow element (placeholder) | CAD / photo | - |
+| Fig. 8 Flow element schematic (bore, end barbs, taps 25 mm apart, MPXV7002DP) | `fig_flow_element.png` | `fig_flow_element.py` |
 | Fig. 7 Signal chain | `signal_chain.png` | `signal_chain.py` |
 | Fig. 8 Optical calibration (absorbance vs dye concentration) | `fig_optical_calibration.png` | `report_figures.py` |
 | Fig. 8 alternative: calibration with the fitted stray-light model (b, s, R²) | `fig_optical_fit.png` | `fig_optical_fit.py` |
