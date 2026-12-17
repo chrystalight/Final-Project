@@ -27,6 +27,7 @@ caption if they don't line up.
 | Fig. 13 Optical filter chain on a bubbly injection | `fig_optical_filter_trial.png` | `report_figures.py` |
 | Fig. 14 OA pressure noise and spectrum | `fig_pressure_noise.png` | `report_figures.py` |
 | Fig. 15 OA flow during an injection, raw and filtered | `fig_pressure_filter_trial.png` | `report_figures.py` |
+| Figs. 14 + 15 combined: pressure noise (a, b), spectrum (c), OA flow during an injection (d) | `fig_pressure_combined.png` | `report_figures.py` |
 | Fig. 16 Bubble detection, (a) air in OA cell, (b) after clearing | `fig_bubble_detection.png` | `fig_bubble_detection.py` |
 | Fig. 17 Priming check from pump ripple | `fig_priming.png` | `fig_priming.py` |
 | Fig. 18 Injection assessment features, good vs bad | `fig_features.png` | `fig_features.py` |

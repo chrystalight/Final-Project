@@ -252,6 +252,33 @@ ax.set_ylabel("OA flow (mL/min)")
 ax.legend(loc="upper right")
 save(fig, "fig_pressure_filter_trial.png")
 
+# Figs. 14 + 15 combined: noise (a, b), spectrum (c) on top, injection trace (d) underneath
+fig = plt.figure(figsize=(12, 6.2))
+gs = fig.add_gridspec(2, 3, height_ratios=[1, 0.8])
+top = [fig.add_subplot(gs[0, i]) for i in range(3)]
+for ax, q, title in ((top[0], qr, "(a) Raw"), (top[1], qf, "(b) After 1 s mean")):
+    bins = np.linspace(q.mean() - 4 * q.std(), q.mean() + 4 * q.std(), 41)
+    ms.hist(ax, q, bins)
+    gauss(ax, np.linspace(bins[0], bins[-1], 300), len(q), bins[1] - bins[0], q.mean(), q.std(),
+          color=ms.ORANGE, lw=1.5)
+    ax.set_title(title)
+    ax.set_xlabel("Flow noise (mL/min)")
+    ax.set_ylabel("Count")
+top[2].semilogy(f[1:], P[1:], color=ms.BLUE, lw=0.8)
+top[2].set_xlabel("Frequency (Hz)")
+top[2].set_ylabel("Power (a.u.)")
+top[2].set_title("(c) Raw spectrum")
+ax = fig.add_subplot(gs[1, :])
+ax.plot(td, fc.slope * (pd - zero), color="#9a9a9a", lw=0.6, label="Raw")
+ax.plot(td, fc.slope * (np.array(ia.moving_average(list(pd), round(FS))) - zero), color=ms.BLUE, lw=1.6,
+        label="1 s mean")
+ax.set_xlabel("Time (s)")
+ax.set_ylabel("OA flow (mL/min)")
+ax.set_title("(d) OA flow during an injection")
+ax.legend(loc="upper right")
+fig.tight_layout()
+save(fig, "fig_pressure_combined.png")
+
 # =============== TEMPERATURE ===============
 fig, axs = plt.subplots(1, 3, figsize=(12, 3.6))
 ax = axs[0]
