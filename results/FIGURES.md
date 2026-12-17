@@ -38,6 +38,7 @@ caption if they don't line up.
 | Fig. 23 Sensitivity of the optical cells (being replaced by the room-light test) | `fig_sensitivity.png` | `fig_sensitivity.py` |
 | Room-light test: absorbance change vs lux (scatter) | `fig_ambient_light.png` | `fig_ambient_light.py` |
 | Sensor fusion map (currently not in the report) | `fusion_map.png` | `fusion_map.py` |
+| Photodiode workflow, V -> I -> A -> c (horizontal, no equations) | `fig_optical_workflow.png` | `fig_optical_workflow.py` |
 
 `report_figures.py` makes six figures in one run (the `save(fig, "...png")` calls mark each one);
 edit the block just above the matching `save` line.
